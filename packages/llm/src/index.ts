@@ -1,15 +1,51 @@
-/** Default Ollama endpoint. The only host LocalPilot ever talks to unless the user reconfigures it. */
-export const DEFAULT_OLLAMA_BASE_URL = 'http://localhost:11434';
-
-/**
- * Normalises a user-supplied base URL (trims whitespace and trailing slashes) and rejects
- * anything that is not plain http(s), so later request builders can safely append paths.
- */
-export function normalizeBaseUrl(raw: string): string {
-  const trimmed = raw.trim().replace(/\/+$/, '');
-  const url = new URL(trimmed);
-  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-    throw new Error(`Unsupported protocol in model endpoint: ${url.protocol}`);
-  }
-  return trimmed;
-}
+export * from './types.js';
+export { LlmError, type LlmErrorCode, isLlmError } from './errors.js';
+export { normalizeBaseUrl, DEFAULT_REQUEST_TIMEOUT_MS } from './http.js';
+export { OllamaClient, DEFAULT_OLLAMA_BASE_URL } from './ollama.js';
+export { OpenAICompatClient, DEFAULT_OPENAI_COMPAT_BASE_URL } from './openai-compat.js';
+export { collectChat, type CollectedChat } from './collect.js';
+export {
+  selectModel,
+  findInstalledModel,
+  isEmbeddingModel,
+  CODER_FAMILY_PATTERNS,
+  GENERAL_FAMILY_PATTERNS,
+  DEFAULT_MODEL_BUDGET_BYTES,
+  type ModelSelectOptions,
+  type ModelSelection,
+} from './model-select.js';
+export {
+  parseJsonLenient,
+  stripCodeFences,
+  extractFirstJsonObject,
+  removeTrailingCommas,
+  type RepairStep,
+  type JsonRepairResult,
+} from './tool-call/json-repair.js';
+export {
+  buildEnvelopeSchema,
+  toModelJsonSchema,
+  toToolDefinitions,
+  toActionEnvelope,
+  formatZodError,
+  THOUGHT_MAX_CHARS,
+  type ToolSpec,
+  type AgentAction,
+  type ActionEnvelope,
+  type RawEnvelope,
+} from './tool-call/envelope.js';
+export {
+  createToolCallStrategy,
+  EnvelopeStrategy,
+  NativeToolStrategy,
+  type ToolCallStrategy,
+  type StrategyMode,
+  type ParseOutcome,
+} from './tool-call/strategy.js';
+export {
+  runToolCallTurn,
+  DEFAULT_MAX_REPAIRS,
+  type RepairEvent,
+  type ToolCallTurnOptions,
+  type ToolCallTurnResult,
+} from './tool-call/run-turn.js';

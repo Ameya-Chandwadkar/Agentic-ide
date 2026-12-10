@@ -18,7 +18,8 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "smoke": "tsc -p tsconfig.build.json && node scripts/smoke.mjs"
   },
   "dependencies": {
     "@localpilot/protocol": "workspace:*",

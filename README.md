@@ -3,8 +3,9 @@
 A desktop coding IDE whose built-in AI agent runs **only on local LLMs** (Ollama, optionally
 llama.cpp server / LM Studio). No cloud APIs, no telemetry, no remote model dependencies at runtime.
 
-> Status: **Phase 0 — scaffold.** The app opens a blank window; the agent, LLM client and IDE
-> panels are built in later phases (see `docs/decisions.md` for choices made along the way).
+> Status: **Phase 1 — LLM client.** `packages/llm` talks to Ollama and OpenAI-compatible local
+> servers, auto-selects a coder model, and turns model replies into validated tool actions with a
+> repair loop. The agent and IDE panels are built in later phases (see `docs/decisions.md`).
 
 ## Layout
 
@@ -39,6 +40,7 @@ pnpm format           # prettier --write
 pnpm tauri dev        # run the desktop app (Vite dev server on :1420 + Rust shell)
 pnpm tauri build      # produce a release bundle
 pnpm agent            # run the agent CLI (placeholder until Phase 3)
+pnpm llm:smoke        # exercise the LLM clients against any running local model server
 ```
 
 Workspace packages import each other through their built `dist/` output, so run `pnpm build`

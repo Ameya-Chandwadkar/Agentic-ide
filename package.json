@@ -17,7 +17,8 @@
     "test": "pnpm -r test",
     "check": "pnpm build && pnpm typecheck && pnpm lint && pnpm format:check && pnpm test",
     "tauri": "pnpm --filter @localpilot/desktop tauri",
-    "agent": "pnpm --filter @localpilot/agent start"
+    "agent": "pnpm --filter @localpilot/agent start",
+    "llm:smoke": "pnpm --filter @localpilot/llm smoke"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.0",
