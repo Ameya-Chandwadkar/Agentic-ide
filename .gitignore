@@ -1,0 +1,33 @@
+# dependencies
+node_modules/
+.pnpm-store/
+
+# build output
+dist/
+build/
+*.tsbuildinfo
+coverage/
+
+# tauri / rust
+apps/desktop/src-tauri/target/
+apps/desktop/src-tauri/gen/schemas/
+
+# logs & runtime
+*.log
+logs/
+.localpilot/sessions/
+*.sqlite
+*.sqlite-journal
+
+# env & local settings
+.env
+.env.*
+!.env.example
+.claude/settings.local.json
+
+# editors / OS
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db

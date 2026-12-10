@@ -1,0 +1,32 @@
+{
+  "name": "@localpilot/agent",
+  "version": "0.0.0",
+  "private": true,
+  "description": "LocalPilot agent sidecar: state machine, tools, policy engine. Runs as a WebSocket sidecar or a headless CLI.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "bin": {
+    "localpilot-agent": "./dist/cli.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "start": "node dist/cli.js"
+  },
+  "dependencies": {
+    "@localpilot/llm": "workspace:*",
+    "@localpilot/protocol": "workspace:*",
+    "zod": "^4.6.7"
+  }
+}
