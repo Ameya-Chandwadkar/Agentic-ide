@@ -10,3 +10,34 @@ export interface AgentInfo {
 export function getAgentInfo(modelEndpoint: string = DEFAULT_OLLAMA_BASE_URL): AgentInfo {
   return { name: 'localpilot-agent', protocolVersion: PROTOCOL_VERSION, modelEndpoint };
 }
+
+export * from './config.js';
+export * from './workspace/workspace.js';
+export * from './workspace/change-set.js';
+export * from './workspace/ignore.js';
+export {
+  atomicWrite,
+  decodeText,
+  encodeText,
+  truncateMiddle,
+  type DecodedText,
+  type Eol,
+} from './workspace/text-file.js';
+export * from './policy/command-classifier.js';
+export * from './policy/policy.js';
+export { parseShell, type ParsedShell, type ShellSegment } from './policy/shell-parse.js';
+export * from './process/run-process.js';
+export * from './tools/types.js';
+export * from './tools/index.js';
+export * from './tools/executor.js';
+export {
+  applyEditBlocks,
+  similarity,
+  type EditBlock,
+  type EditOutcome,
+  type AppliedBlock,
+  type MatchStrategy,
+} from './tools/edit-match.js';
+export { changedRanges, type LineRange } from './tools/edit-diff.js';
+export { defaultShell, type ShellSpec } from './tools/run-terminal-command.js';
+export { resolveRgPath, type GrepMatch } from './tools/grep-search.js';

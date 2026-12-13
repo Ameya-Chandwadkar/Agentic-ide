@@ -1,0 +1,6 @@
+# Pinned so every machine builds the desktop shell with the same compiler.
+# `rustup` installs it automatically on first use; scripts/setup-windows.ps1 does so up front.
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+components = ["rustfmt", "clippy"]

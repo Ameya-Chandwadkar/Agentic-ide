@@ -63,3 +63,43 @@ Choices not dictated by the master prompt, with the reason for each. Newest last
 19. **`pnpm llm:smoke`** tries Ollama, then OpenAI-compatible servers on `localhost:1234`
     (LM Studio) and `localhost:8080` (llama.cpp); unreachable servers are skipped and the run exits
     0 when none is up.
+
+## Phase 2
+
+20. **Policy table.** Reads always run. Writes: `ask-always` asks first (showing the diff);
+    `ask-destructive` (default) applies the write immediately and adds it to a pending change set
+    where Reject restores the original (or deletes a created file); `auto` applies without review.
+    Commands are classified `read_only | mutating | dangerous | blocked`: read-only runs except in
+    `ask-always`; mutating asks unless `auto`; **dangerous always asks, even in `auto`**; **blocked
+    is always refused** (e.g. `rm -rf /`, `format C:`, `mkfs`, `dd of=/dev/…`, fork bombs —
+    including behind `sudo`).
+21. **Unknown commands are `mutating`, not read-only.** The read-only allowlist is explicit; project
+    commands the user trusts (e.g. `pnpm test`) go in `ToolConfig.allowCommands`, matched by prefix.
+    Allowlisting covers only that segment: `pnpm test && rm -rf src` is still dangerous.
+22. **Command parsing is a quote-aware tokenizer, not a full shell parser.** It splits on `&&`,
+    `||`, `|`, `;`, newlines and `&`, collects redirect targets, and flags `$(…)`/backticks (POSIX)
+    as substitution (→ at least mutating, since the inner command can't be judged).
+23. **Shell:** PowerShell 5.1 (`powershell.exe -NoProfile -NonInteractive`) on Windows, `/bin/sh -c`
+    elsewhere. The PowerShell wrapper forces UTF-8 output and turns a failed last command into a
+    non-zero exit. Commands get `CI=1`, `NO_COLOR=1`, `TERM=dumb` so tools don't prompt or emit
+    ANSI codes; stdin is closed.
+24. **Process-tree kill:** `taskkill /T /F` on Windows, process-group `kill(-pid)` on POSIX
+    (children are spawned detached). Timeout default 60 s, max 10 min; output keeps the head and
+    tail and drops the middle.
+25. **Edit matching order:** exact → whitespace-normalised line window (replacement re-indented to
+    the file's indentation) → the same after stripping `N | ` prefixes the model copied from
+    `read_file`. Any ambiguity is an error listing every matching line; a miss returns the closest
+    window by bigram similarity. Blocks apply all-or-nothing, and edits/writes keep the file's BOM
+    and line endings.
+26. **Snapshots are in memory** (per session) — enough for undo/reject in a session; persisting
+    them to `.localpilot/` is a Phase 6 hardening item.
+27. **Ripgrep comes from `@vscode/ripgrep`** (per-platform binary packages, no download script), so
+    a fresh clone gets it from `pnpm install`. Results are sorted by path and `.gitignore` is applied
+    even outside a git repo (`--no-require-git`), matching `list_dir`.
+28. **Network guard in agent tests.** A vitest setup file patches `net.Socket#connect` and DNS
+    lookups to throw for any host other than localhost/127.0.0.1/::1, so any accidental outbound
+    call fails the suite.
+29. **Portable setup.** The project must set up on another machine from a git clone alone:
+    `scripts/setup-windows.ps1` installs every prerequisite with winget (skipping what's present),
+    pnpm is pinned via `packageManager`, Rust via `apps/desktop/src-tauri/rust-toolchain.toml`, and
+    models are pulled with `ollama pull` (never committed).

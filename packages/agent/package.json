@@ -27,6 +27,9 @@
   "dependencies": {
     "@localpilot/llm": "workspace:*",
     "@localpilot/protocol": "workspace:*",
+    "@vscode/ripgrep": "^1.18.0",
+    "diff": "^9.0.0",
+    "ignore": "^7.0.17",
     "zod": "^4.6.7"
   }
 }
