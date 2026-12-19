@@ -2,3 +2,6 @@
 *.png binary
 *.ico binary
 *.icns binary
+
+# Eval fixture that must keep its CRLF line endings.
+packages/agent/fixtures/crlf/src/price.js -text

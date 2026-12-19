@@ -103,3 +103,44 @@ Choices not dictated by the master prompt, with the reason for each. Newest last
     `install.ps1` installs every prerequisite with winget (skipping what's present),
     pnpm is pinned via `packageManager`, Rust via `apps/desktop/src-tauri/rust-toolchain.toml`, and
     models are pulled with `ollama pull` (never committed).
+
+## Phase 3
+
+30. **Model budget follows the machine.** The 10 GB weight budget is now `min(10 GB, RAM / 2)`
+    (`modelBudgetForMemory`). The dev laptop has 7.8 GB RAM and no GPU, where a 7B model (4.7 GB) swaps
+    for minutes per reply; the budget makes auto-selection pick `qwen2.5-coder:3b` there. `install.ps1`
+    picks the default pull the same way (1.5b below 6 GB, 3b below 12 GB, otherwise 7b).
+31. **Repo map is regex-based, not tree-sitter (yet).** `buildRepoMap` extracts top-level
+    declarations for TS/JS, Python, Rust, Go and Java-likes with line regexes, keeps tree order and a
+    ~4000-character budget, and degrades to bare file names. Tree-sitter needs WASM grammars (tens of
+    MB of downloads) for little gain with small models; revisit in Phase 6 if the map proves too
+    coarse. Tracked as deferred.
+32. **Compaction is deterministic, with no model call.** At 70% of `num_ctx` the oldest tool
+    observations (never the system prompt, the task, or the last 6 messages) become one-line stubs
+    until usage is back under 50%; as a last resort the oldest messages are dropped with a note.
+    Token counts are estimated at 4 characters per token. A model-written summary (and the
+    HandoffPacket) comes with the ModelRouter in Phase 3A.
+33. **State machine:** each loop iteration is PLAN (one validated model turn) -> ACT (policy-checked
+    tool call) -> OBSERVE (result appended as a `Tool result (...)` user message) -> loop; VERIFY runs
+    only when the model gives a final answer after files changed, then the loop continues on failure
+    (up to 3 failing verifications, after which it finishes with a warning). Running tests after
+    every single edit would cost a 3B model too much time, and edits often need several steps to
+    become consistent.
+34. **Verify commands are trusted config.** They come from `--verify`, or are auto-detected (a Node
+    `test` script, pytest, `go test`, `cargo test`); they are added to the command allowlist so they
+    run without prompting, except in `ask-always`.
+35. **Envelope strategy by default** (`--strategy envelope`): constrained JSON decoding works with
+    every model, including ones without native tool calling. History always records the model's turn
+    as envelope JSON and results as user messages, even if `native`/`auto` is chosen.
+36. **Loop safety:** hard cap of 25 steps; an identical tool call (arguments compared with sorted
+    keys) seen 3 times in the last 8 calls is _not run_ and the model is told so; after 3 such strikes
+    the run aborts (`repeated_action`). Two unusable model replies in a row abort
+    (`invalid_model_output`). Backend failures and Stop (AbortSignal) become abort results; `runAgent`
+    does not throw for them.
+37. **CLI approvals:** with a TTY it prompts `[y/N]` (showing the diff or command and why); without a
+    TTY every prompt is declined unless `--yes`. Exit codes: 0 done, 1 aborted/failed, 2 usage.
+38. **Eval:** five fixture repos (`packages/agent/fixtures`, plain Node + `node --test`, no
+    dependencies). A task passes only if the agent finishes, `npm test` passes, the protected test files
+    are byte-identical, and the task-specific check holds (e.g. CRLF preserved). `pnpm eval` runs them
+    against real Ollama; results are recorded in `docs/eval.md`. The harness itself is tested offline
+    with a scripted model.

@@ -11,6 +11,7 @@ export default tseslint.config(
       '**/node_modules/**',
       '**/dist/**',
       '**/coverage/**',
+      'packages/agent/fixtures/**',
       'apps/desktop/src-tauri/**',
       '.claude/**',
     ],

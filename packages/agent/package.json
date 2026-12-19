@@ -22,7 +22,8 @@
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
-    "start": "node dist/cli.js"
+    "start": "node dist/cli.js",
+    "eval": "tsc -p tsconfig.build.json && node dist/eval/run-eval.js"
   },
   "dependencies": {
     "@localpilot/llm": "workspace:*",

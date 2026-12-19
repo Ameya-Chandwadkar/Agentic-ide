@@ -16,7 +16,8 @@
     powershell -ExecutionPolicy Bypass -File .\install.ps1
 
 .PARAMETER Models
-  Ollama models to pull. Default: the coder model the agent uses.
+  Ollama models to pull. Default depends on this machine's RAM: under 6 GB qwen2.5-coder:1.5b,
+  under 12 GB qwen2.5-coder:3b, otherwise qwen2.5-coder:7b.
 
 .PARAMETER SkipDesktop
   Skip Rust, the MSVC Build Tools and WebView2 (enough for agent/CLI work).
@@ -29,7 +30,7 @@
 #>
 [CmdletBinding()]
 param(
-  [string[]]$Models = @('qwen2.5-coder:7b'),
+  [string[]]$Models = @(),
   [switch]$SkipDesktop,
   [switch]$SkipModels,
   [switch]$SkipBuild
@@ -191,6 +192,13 @@ if ($SkipModels) {
     if (-not (Test-Ollama)) { throw "Ollama server did not come up at $OllamaUrl" }
   }
   Write-Ok "server reachable at $OllamaUrl"
+
+  if ($Models.Count -eq 0) {
+    $ramGb = (Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB
+    $default = if ($ramGb -lt 6) { 'qwen2.5-coder:1.5b' } elseif ($ramGb -lt 12) { 'qwen2.5-coder:3b' } else { 'qwen2.5-coder:7b' }
+    Write-Info ("{0:N1} GB RAM -> default model {1}" -f $ramGb, $default)
+    $Models = @($default)
+  }
 
   $installed = (Invoke-RestMethod -Uri "$OllamaUrl/api/tags").models | ForEach-Object { $_.name }
   foreach ($model in $Models) {

@@ -18,6 +18,7 @@
     "check": "pnpm build && pnpm typecheck && pnpm lint && pnpm format:check && pnpm test",
     "tauri": "pnpm --filter @localpilot/desktop tauri",
     "agent": "pnpm --filter @localpilot/agent start",
+    "eval": "pnpm --filter @localpilot/agent eval",
     "llm:smoke": "pnpm --filter @localpilot/llm smoke"
   },
   "devDependencies": {

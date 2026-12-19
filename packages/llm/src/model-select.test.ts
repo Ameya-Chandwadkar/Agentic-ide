@@ -1,11 +1,34 @@
-import { describe, expect, it } from 'vitest';
-import { selectModel } from './model-select.js';
+import os from 'node:os';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { modelBudgetForMemory, selectModel } from './model-select.js';
 import type { ModelInfo } from './types.js';
 
 const GB = 1024 ** 3;
 const m = (name: string, gb?: number): ModelInfo => ({
   name,
   sizeBytes: gb === undefined ? undefined : gb * GB,
+});
+
+// Selection depends on the machine's RAM by default; pin it so tests behave the same everywhere.
+beforeEach(() => {
+  vi.spyOn(os, 'totalmem').mockReturnValue(32 * GB);
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe('modelBudgetForMemory', () => {
+  it('is half of RAM, capped at 10 GB', () => {
+    expect(modelBudgetForMemory(8 * GB)).toBe(4 * GB);
+    expect(modelBudgetForMemory(16 * GB)).toBe(8 * GB);
+    expect(modelBudgetForMemory(64 * GB)).toBe(10 * GB);
+  });
+
+  it('is used by selectModel: an 8 GB laptop gets the 3B coder, not the 7B', () => {
+    vi.spyOn(os, 'totalmem').mockReturnValue(8 * GB);
+    const sel = selectModel([m('qwen2.5-coder:3b', 1.9), m('qwen2.5-coder:7b', 4.7)]);
+    expect(sel.model).toBe('qwen2.5-coder:3b');
+  });
 });
 
 describe('selectModel', () => {

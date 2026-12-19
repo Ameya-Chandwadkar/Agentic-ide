@@ -11,6 +11,7 @@ export {
   CODER_FAMILY_PATTERNS,
   GENERAL_FAMILY_PATTERNS,
   DEFAULT_MODEL_BUDGET_BYTES,
+  modelBudgetForMemory,
   type ModelSelectOptions,
   type ModelSelection,
 } from './model-select.js';

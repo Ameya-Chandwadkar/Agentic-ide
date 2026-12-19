@@ -1,3 +1,4 @@
+import os from 'node:os';
 import { LlmError } from './errors.js';
 import type { ModelInfo } from './types.js';
 
@@ -32,10 +33,19 @@ const EMBEDDING_PATTERN = /embed|bge-|minilm|(^|[-/])e5-/i;
 /** Default RAM budget for model weights on a 16 GB laptop (see ModelRouter in Phase 3A). */
 export const DEFAULT_MODEL_BUDGET_BYTES = 10 * 1024 ** 3;
 
+/**
+ * Weight budget for a machine with `totalMemBytes` of RAM: half of it (the OS, the editor and the
+ * KV cache need the rest), capped at {@link DEFAULT_MODEL_BUDGET_BYTES}. An 8 GB laptop gets 4 GB
+ * (a 3B model); a 16 GB laptop gets 8 GB; 20 GB and up gets the 10 GB cap.
+ */
+export function modelBudgetForMemory(totalMemBytes: number = os.totalmem()): number {
+  return Math.min(DEFAULT_MODEL_BUDGET_BYTES, Math.floor(totalMemBytes * 0.5));
+}
+
 export interface ModelSelectOptions {
   /** User-chosen model; must be installed. */
   override?: string;
-  /** Skip models larger than this (unless nothing fits). Default {@link DEFAULT_MODEL_BUDGET_BYTES}. */
+  /** Skip models larger than this (unless nothing fits). Default {@link modelBudgetForMemory}. */
   maxSizeBytes?: number;
 }
 
@@ -95,7 +105,7 @@ export function selectModel(
     );
   }
 
-  const budget = options.maxSizeBytes ?? DEFAULT_MODEL_BUDGET_BYTES;
+  const budget = options.maxSizeBytes ?? modelBudgetForMemory();
   const fitting = candidates.filter((m) => m.sizeBytes === undefined || m.sizeBytes <= budget);
   const pool = fitting.length > 0 ? fitting : candidates;
 

@@ -41,3 +41,8 @@ export {
 export { changedRanges, type LineRange } from './tools/edit-diff.js';
 export { defaultShell, type ShellSpec } from './tools/run-terminal-command.js';
 export { resolveRgPath, type GrepMatch } from './tools/grep-search.js';
+export * from './context/context.js';
+export * from './context/repo-map.js';
+export * from './agent/loop.js';
+export { detectVerifyCommands } from './agent/verify.js';
+export { buildSystemPrompt, type PromptInput } from './agent/prompt.js';
