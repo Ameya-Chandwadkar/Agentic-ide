@@ -9,8 +9,11 @@
   Then installs workspace dependencies, builds every package and pulls the local models.
   Anything already present is skipped, so it is safe to re-run.
 
-  Run from the repo root:
-    powershell -ExecutionPolicy Bypass -File scripts\setup-windows.ps1
+  Run it from inside the cloned repo, or copy just this file to a new machine and run it
+  anywhere: it clones the repo to ~\Agentic-ide first.
+
+  Run:
+    powershell -ExecutionPolicy Bypass -File .\install.ps1
 
 .PARAMETER Models
   Ollama models to pull. Default: the coder model the agent uses.
@@ -34,7 +37,8 @@ param(
 
 # Native tools write progress to stderr; check exit codes explicitly instead of failing on it.
 $ErrorActionPreference = 'Continue'
-$RepoRoot = Split-Path -Parent $PSScriptRoot
+$RepoUrl = 'https://github.com/Ameya-Chandwadkar/Agentic-ide.git'
+$RepoRoot = $PSScriptRoot
 $MinNode = [version]'20.19.0'
 $OllamaUrl = 'http://localhost:11434'
 
@@ -76,8 +80,21 @@ function Test-Ollama {
   } catch { return $false }
 }
 
-Set-Location $RepoRoot
 Update-SessionPath
+
+# --- Get the code if this file was copied on its own ------------------------------------------
+if (-not (Test-Path (Join-Path $RepoRoot 'pnpm-workspace.yaml'))) {
+  Write-Step "Cloning $RepoUrl"
+  if (-not (Test-Command 'git')) {
+    winget install --id Git.Git --exact --source winget --silent --accept-package-agreements --accept-source-agreements
+    Update-SessionPath
+    $env:Path += ";$env:ProgramFiles\Git\cmd"
+  }
+  $RepoRoot = Join-Path $HOME 'Agentic-ide'
+  if (-not (Test-Path (Join-Path $RepoRoot '.git'))) { git clone $RepoUrl $RepoRoot }
+  Assert-ExitCode 'git clone'
+}
+Set-Location $RepoRoot
 
 if (-not (Test-Command 'winget')) {
   throw 'winget not found. Install "App Installer" from the Microsoft Store, then re-run.'

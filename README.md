@@ -11,10 +11,10 @@ llama.cpp server / LM Studio). No cloud APIs, no telemetry, no remote model depe
 ## Setting up a new machine (Windows)
 
 Everything needed is in this repo; nothing is assumed to be preinstalled except Windows 10/11
-with `winget`. Clone, then from the repo root run:
+with `winget`. Copy just `install.ps1` to the new machine (it clones the repo itself), or clone and run it from the repo root:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts\setup-windows.ps1
+powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
 It installs whatever is missing — Git, Node.js LTS, pnpm (pinned), Rust (pinned in

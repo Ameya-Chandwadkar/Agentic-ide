@@ -100,6 +100,6 @@ Choices not dictated by the master prompt, with the reason for each. Newest last
     lookups to throw for any host other than localhost/127.0.0.1/::1, so any accidental outbound
     call fails the suite.
 29. **Portable setup.** The project must set up on another machine from a git clone alone:
-    `scripts/setup-windows.ps1` installs every prerequisite with winget (skipping what's present),
+    `install.ps1` installs every prerequisite with winget (skipping what's present),
     pnpm is pinned via `packageManager`, Rust via `apps/desktop/src-tauri/rust-toolchain.toml`, and
     models are pulled with `ollama pull` (never committed).
