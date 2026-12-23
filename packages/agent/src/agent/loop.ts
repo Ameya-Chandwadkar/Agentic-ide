@@ -142,8 +142,8 @@ export async function runAgent(opts: AgentOptions): Promise<AgentRunResult> {
   let toolCalls = 0;
   let repairs = 0;
   const changed = new Set<string>();
-  let dirty = false;
   let verified: boolean | null = null;
+  let lastFailure = '';
 
   const approve: Approver = async (request, signal) => {
     const approved = opts.approve ? await opts.approve(request, signal) : false;
@@ -297,28 +297,22 @@ export async function runAgent(opts: AgentOptions): Promise<AgentRunResult> {
         role: 'assistant',
         content: JSON.stringify({ thought, action: { final: action.final } }),
       });
-      if (dirty && verifyCommands.length > 0) {
-        const failure = await runVerify();
-        if (failure === undefined) {
-          verified = true;
-        } else {
-          verified = false;
-          verifyFailures++;
-          if (verifyFailures > maxVerifyRounds) {
-            return finish(
-              'done',
-              `${action.final}\n\n[Warning: verification still failing after ${maxVerifyRounds} attempts.]`,
-            );
-          }
-          messages.push(
-            observation(
-              'verify',
-              false,
-              `${failure}\n\nThe checks failed, so the task is not finished. Fix the problem, then give the final answer again.`,
-            ),
+      if (verifyCommands.length > 0 && verified === false) {
+        verifyFailures++;
+        if (verifyFailures > maxVerifyRounds) {
+          return finish(
+            'done',
+            `${action.final}\n\n[Warning: verification still failing after ${maxVerifyRounds} attempts.]`,
           );
-          continue;
         }
+        messages.push(
+          observation(
+            'verify',
+            false,
+            `${lastFailure}\n\nThe checks are still failing, so the task is not finished. Fix the problem, then give the final answer again.`,
+          ),
+        );
+        continue;
       }
       return finish('done', action.final);
     }
@@ -366,11 +360,26 @@ export async function runAgent(opts: AgentOptions): Promise<AgentRunResult> {
     emit({ type: 'state', state: 'OBSERVE', step });
     emit({ type: 'tool_result', step, execution });
     if (execution.applied) {
-      dirty = true;
       verified = null;
       changed.add(execution.applied.relPath);
     }
-    messages.push(observation(action.tool, execution.result.ok, execution.result.output));
+    let observed = execution.result.output;
+    if (execution.applied && verifyCommands.length > 0) {
+      // Show the model what its edit did to the project checks right away; small models cannot
+      // be trusted to ask for that themselves.
+      const failure = await runVerify();
+      if (failure === undefined) {
+        verified = true;
+        observed +=
+          '\n\nProject checks PASSED after this edit. If the task is complete, give the final answer now.';
+      } else {
+        verified = false;
+        lastFailure = failure;
+        observed += `\n\nProject checks FAILED after this edit:\n${failure}\nFix the source code (not the tests), then check again.`;
+      }
+      emit({ type: 'state', state: 'OBSERVE', step });
+    }
+    messages.push(observation(action.tool, execution.result.ok, observed));
 
     if (opts.signal?.aborted) return finish('aborted', 'Stopped by the user.', 'stopped');
   }
