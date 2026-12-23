@@ -60,13 +60,47 @@ export function supportedExtensions(): string[] {
   return Object.keys(BY_EXTENSION);
 }
 
-/** Extracts a short signature line per declaration. Exposed for tests. */
-export function extractSymbols(relPath: string, lfText: string, maxSymbols = 40): string[] {
-  const extractors = BY_EXTENSION[path.extname(relPath).toLowerCase()];
+export interface Declaration {
+  name: string;
+  /** 1-based line number. */
+  line: number;
+  /** The declaration header without its body, e.g. `export function add(a, b)`. */
+  signature: string;
+  /** Indented in the source (a method, a nested function). */
+  nested: boolean;
+}
+
+const CLASS_METHOD =
+  /^\s+(?:(?:public|private|protected|static|async|readonly|override|abstract|get|set)\s+)*\*?([A-Za-z_$][\w$]*)\s*(?:<[^>(]*>)?\([^)]*\)\s*(?::\s*[^{=;]+)?\{\s*$/;
+const NOT_A_METHOD = new Set([
+  'if',
+  'for',
+  'while',
+  'switch',
+  'catch',
+  'function',
+  'return',
+  'with',
+]);
+
+/**
+ * Finds declarations (functions, classes, types, and with `methods` also class methods) with their
+ * line numbers. Regex based, like the rest of the map: no parser, works offline on any file.
+ */
+export function extractDeclarations(
+  relPath: string,
+  lfText: string,
+  opts: { max?: number; methods?: boolean } = {},
+): Declaration[] {
+  const ext = path.extname(relPath).toLowerCase();
+  const extractors = BY_EXTENSION[ext];
   if (!extractors) return [];
-  const out: string[] = [];
+  const max = opts.max ?? 40;
+  const out: Declaration[] = [];
   let inBlockComment = false;
-  for (const line of lfText.split('\n')) {
+  const lines = lfText.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i] ?? '';
     const trimmed = line.trim();
     if (inBlockComment) {
       if (trimmed.includes('*/')) inBlockComment = false;
@@ -77,33 +111,46 @@ export function extractSymbols(relPath: string, lfText: string, maxSymbols = 40)
       continue;
     }
     if (trimmed === '' || trimmed.startsWith('//') || trimmed.startsWith('#')) continue;
-    if (!extractors.some((re) => re.test(line))) continue;
+    let name: string | undefined;
+    for (const re of extractors) {
+      const m = re.exec(line);
+      if (m?.[1]) {
+        name = m[1];
+        break;
+      }
+    }
+    if (name === undefined && opts.methods && extractors === TS_JS) {
+      const m = CLASS_METHOD.exec(line);
+      if (m?.[1] && !NOT_A_METHOD.has(m[1])) name = m[1];
+    }
+    if (name === undefined) continue;
     // Keep the declaration header only: drop bodies and trailing comments.
     const header = trimmed.replace(/\s*[{:]\s*$/, '').replace(/\s*\{.*$/, '');
-    const indent = line.length - line.trimStart().length;
-    const nested = indent > 0 ? '  ' : '';
-    out.push(`${nested}${header.length > 110 ? `${header.slice(0, 107)}...` : header}`);
-    if (out.length >= maxSymbols) break;
+    out.push({
+      name,
+      line: i + 1,
+      signature: header.length > 110 ? `${header.slice(0, 107)}...` : header,
+      nested: line.length - line.trimStart().length > 0,
+    });
+    if (out.length >= max) break;
   }
   return out;
 }
 
-/**
- * A compact outline of the workspace: file tree order, with the top-level declarations of each
- * source file. Regex-based extraction (see docs/decisions.md): cheap, offline, and good enough for
- * orienting a small model. Files that don't fit the budget are listed by name only.
- */
-export async function buildRepoMap(
+/** Extracts a short signature line per declaration. Exposed for tests. */
+export function extractSymbols(relPath: string, lfText: string, maxSymbols = 40): string[] {
+  return extractDeclarations(relPath, lfText, { max: maxSymbols }).map(
+    (d) => `${d.nested ? '  ' : ''}${d.signature}`,
+  );
+}
+
+/** Every non-ignored regular file, in tree order (folders after files of the same level). */
+export async function walkWorkspaceFiles(
   workspace: Workspace,
   config: ToolConfig,
-  opts: RepoMapOptions = {},
-): Promise<string> {
-  const maxChars = opts.maxChars ?? 4000;
-  const maxFileBytes = opts.maxFileBytes ?? 200 * 1024;
-  const maxFiles = opts.maxFiles ?? 2000;
-  const maxSymbols = opts.maxSymbolsPerFile ?? 25;
+  maxFiles = 2000,
+): Promise<string[]> {
   const ignore = new IgnoreMatcher(workspace.root, config.ignoredPaths);
-
   const files: string[] = [];
   const walk = async (relDir: string): Promise<void> => {
     if (files.length >= maxFiles) return;
@@ -128,6 +175,24 @@ export async function buildRepoMap(
     for (const d of dirs) await walk(d);
   };
   await walk('');
+  return files;
+}
+
+/**
+ * A compact outline of the workspace: file tree order, with the top-level declarations of each
+ * source file. Regex-based extraction (see docs/decisions.md): cheap, offline, and good enough for
+ * orienting a small model. Files that don't fit the budget are listed by name only.
+ */
+export async function buildRepoMap(
+  workspace: Workspace,
+  config: ToolConfig,
+  opts: RepoMapOptions = {},
+): Promise<string> {
+  const maxChars = opts.maxChars ?? 4000;
+  const maxFileBytes = opts.maxFileBytes ?? 200 * 1024;
+  const maxFiles = opts.maxFiles ?? 2000;
+  const maxSymbols = opts.maxSymbolsPerFile ?? 25;
+  const files = await walkWorkspaceFiles(workspace, config, maxFiles);
   if (files.length === 0) return '(workspace is empty)';
 
   // Source files first would hide the layout; keep tree order but spend the budget on source files.
