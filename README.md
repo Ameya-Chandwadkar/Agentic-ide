@@ -3,10 +3,18 @@
 A desktop coding IDE whose built-in AI agent runs **only on local LLMs** (Ollama, optionally
 llama.cpp server / LM Studio). No cloud APIs, no telemetry, no remote model dependencies at runtime.
 
-> Status: **Phase 2 — tools and policy.** `packages/llm` talks to Ollama and OpenAI-compatible
-> local servers and turns model replies into validated tool actions. `packages/agent` has the
-> sandboxed tools (read/list/grep/edit/write/run command), the approval policy and the reviewable
-> change set. The agent loop and IDE panels come in later phases (see `docs/decisions.md`).
+> Status: the agent, the model router, the Insight explainer, the sidecar server and the IDE UI
+> are built and tested. The agent passes its own offline harness; the **real-model eval needs a 7B+
+> model and has not been run yet** (see `docs/eval.md`). Hardening and packaging are in progress.
+> Decisions and trade-offs are in `docs/decisions.md`; the hands-on test script is `docs/manual-test.md`.
+
+## Try it
+
+```powershell
+pnpm install; pnpm build
+pnpm --filter @localpilot/desktop tauri dev      # the IDE
+node packages/agent/dist/cli.js run "fix the failing test" -w <project>   # headless agent
+```
 
 ## Setting up a new machine (Windows)
 
@@ -56,7 +64,8 @@ pnpm format           # prettier --write
 
 pnpm tauri dev        # run the desktop app (Vite dev server on :1420 + Rust shell)
 pnpm tauri build      # produce a release bundle
-pnpm agent            # run the agent CLI (placeholder until Phase 3)
+pnpm agent            # run the agent CLI (`run <task>` or `serve` for the IDE)
+pnpm eval             # run the agent against the fixture tasks with a real model
 pnpm llm:smoke        # exercise the LLM clients against any running local model server
 ```
 

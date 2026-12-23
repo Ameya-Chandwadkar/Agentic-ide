@@ -259,6 +259,9 @@ export class AgentSession {
         ...(extra.reason ? { reason: extra.reason } : {}),
       });
 
+    // Re-read the installed models for every task (the user may have pulled or removed one).
+    this.backend?.explainer.stop();
+    this.backend = undefined;
     let backend: Backend;
     try {
       backend = await this.ensureBackend();

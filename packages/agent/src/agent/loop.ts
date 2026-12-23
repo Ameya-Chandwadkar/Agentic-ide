@@ -10,7 +10,7 @@ import {
 } from '@localpilot/llm';
 import { type ToolConfig, resolveToolConfig } from '../config.js';
 import { buildRepoMap } from '../context/repo-map.js';
-import { OBSERVATION_PREFIX, compactMessages } from '../context/context.js';
+import { OBSERVATION_PREFIX, compactMessages, messagesTokens } from '../context/context.js';
 import { DEFAULT_POLICY_MODE, type PolicyMode } from '../policy/policy.js';
 import {
   type ApprovalRequest,
@@ -65,6 +65,7 @@ export type AgentEvent =
       awaitingReview: boolean;
       lineRanges: LineRange[];
     }
+  | { type: 'context'; step: number; usedTokens: number; numCtx: number }
   | { type: 'warning'; step: number; message: string }
   | { type: 'done'; step: number; final: string; verified: boolean | null }
   | { type: 'abort'; step: number; reason: AbortReason; message: string };
@@ -259,6 +260,8 @@ export async function runAgent(opts: AgentOptions): Promise<AgentRunResult> {
         tokensAfter: compaction.tokensAfter,
       });
     }
+
+    emit({ type: 'context', step, usedTokens: messagesTokens(messages), numCtx });
 
     let turn;
     try {

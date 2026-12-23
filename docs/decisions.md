@@ -197,3 +197,25 @@ Choices not dictated by the master prompt, with the reason for each. Newest last
     agent tools use. The IDE refuses to delete the workspace root or `.git`.
 50. **Session logs go to `.localpilot/sessions/`**, which gets a catch-all `.gitignore` the first time
     so they never show up in the user's `git status`.
+
+## Phase 5
+
+51. **State** lives in one zustand store; the chat is a pure reducer over wire events
+    (`state/chat.ts`) and open files are plain data (`state/tabs.ts`), so both are unit tested
+    without a DOM. Components only read the store.
+52. **The UI also runs in a plain browser** against a sidecar (`?port=…&token=…`). That is how it was
+    developed and checked without a window; only the terminal and the folder picker need Tauri.
+53. **Monaco and its workers are bundled**, never loaded from a CDN (`lib/monaco-setup.ts`), and
+    Monaco, xterm and the diff editor are lazy chunks. The CSP allows only `self` plus the
+    local agent socket. Checked in the browser: every request goes to the local dev server.
+54. **Raw model tokens are not shown in the chat** (with constrained JSON they are an envelope, not
+    prose). The chat shows the model's `thought`, tool cards and the answer; the live raw text appears
+    as a one-line "working…" hint and in the Debug tab.
+55. **External edits**: a clean tab reloads silently; a tab with unsaved edits keeps them and shows a
+    banner. Saves carry the mtime the editor saw, so the sidecar can refuse to overwrite newer content.
+56. **In-app dialogs** replace `confirm()`/`prompt()`, which native webviews handle inconsistently.
+57. **Rust stays small**: `sidecar.rs` (spawn, read the ready line, restart with backoff, kill on exit),
+    `pty.rs` (portable-pty, UTF-8 safe reads), `ollama.rs` (start `ollama serve` with the four
+    performance variables only when nothing answers on :11434, and stop it only if we started it).
+    The agent script is found next to the executable, in the repo, or via `LOCALPILOT_AGENT_JS`;
+    Node comes from `PATH` or `LOCALPILOT_NODE`. Bundling a Node runtime is Phase 7.

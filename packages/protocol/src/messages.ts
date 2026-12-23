@@ -97,6 +97,12 @@ export const WireEvent = z.discriminatedUnion('type', [
     kind: z.enum(['deterministic', 'reprompt', 'failed']),
     detail: z.string(),
   }),
+  z.object({
+    type: z.literal('context'),
+    step: z.number(),
+    usedTokens: z.number(),
+    numCtx: z.number(),
+  }),
   z.object({ type: z.literal('warning'), step: z.number(), message: z.string() }),
   z.object({
     type: z.literal('approval_result'),

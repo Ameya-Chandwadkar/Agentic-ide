@@ -118,6 +118,8 @@ export function toWireEvent(e: PipelineEvent): WireEvent | undefined {
         awaitingReview: e.awaitingReview,
         lineRanges: e.lineRanges.map((r) => ({ start: r.start, end: r.end })),
       };
+    case 'context':
+      return { type: 'context', step: e.step, usedTokens: e.usedTokens, numCtx: e.numCtx };
     case 'warning':
       return { type: 'warning', step: e.step, message: e.message };
     case 'done':
