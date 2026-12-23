@@ -219,3 +219,32 @@ Choices not dictated by the master prompt, with the reason for each. Newest last
     performance variables only when nothing answers on :11434, and stop it only if we started it).
     The agent script is found next to the executable, in the repo, or via `LOCALPILOT_AGENT_JS`;
     Node comes from `PATH` or `LOCALPILOT_NODE`. Bundling a Node runtime is Phase 7.
+
+## Phase 6
+
+58. **`.localpilot.json`** is validated field by field (`project-config.ts`): one typo skips one
+    setting and shows a warning instead of discarding the file. Unknown keys warn too. `backend` and
+    `endpoint` are refused on purpose (a cloned repo must not redirect model traffic). See `docs/config.md`.
+59. **Allowlist semantics changed**: an allowlist entry only relaxes `mutating` verdicts. It can no
+    longer turn `dangerous`/`blocked` commands into silent ones, so neither a mistake nor a hostile
+    project file can switch off the prompt for `sudo`, `curl | sh` or `rm -rf`.
+60. **Saved chats are JSON lines, not SQLite.** The spec suggested SQLite, but `node:sqlite` needs
+    Node 22+ and `better-sqlite3` is a native module that complicates the portable install and the
+    packaged sidecar. One append-only `.jsonl` per chat in `.localpilot/chats/` (git-ignored) gives the
+    same behaviour here: crash-safe appends, newest-first listing, deletion, replay. A store interface
+    (`ChatStore`) keeps SQLite possible later. Limits: 100 chats, 3000 records replayed, token events
+    never stored.
+61. **A chat is a transcript, not model memory.** Each task still starts from a fresh prompt and the
+    repo map; reopening a chat restores what you saw. Feeding old turns back to a small model costs
+    context it cannot spare, and the handoff packets already carry what a phase needs.
+62. **The review list is not persisted.** Edits are already on disk; only "pending review" and the
+    undo history live in memory, so a sidecar restart loses them. `git diff` remains the safety net.
+63. **Raw prompts and replies are logged once per model call** (`prompt`, `response`, `repair` entries
+    in `.localpilot/sessions/*.jsonl`, newest 40 kept) and streamed to the debug panel, cut at 60 KB per
+    entry. Per-token events are no longer written to the file.
+64. **Model server down**: connection errors, timeouts and 5xx are retried three times (1 s, 3 s, 8 s,
+    interruptible with Stop) with a visible "retrying" warning; anything else fails at once. The
+    status bar keeps re-checking every 5 s and offers _Start / retry_ (starts Ollama in the desktop app).
+    A failed request shows a **Try again** button. A model that was unloaded in the meantime is simply
+    reloaded by Ollama on the next request.
+65. Decision 33 is superseded: verification now runs after **every** edit, not only before finishing.

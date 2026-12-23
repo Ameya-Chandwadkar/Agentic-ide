@@ -1,4 +1,5 @@
 import { formatBytes } from '../lib/format.js';
+import { desktop, isTauri } from '../lib/platform.js';
 import { useApp } from '../state/store.js';
 
 export function StatusBar() {
@@ -33,8 +34,25 @@ export function StatusBar() {
       )}
       <span className="spacer" />
       {models?.error && (
-        <span className="bad" title={models.error}>
+        <span className="bad offline" title={models.error}>
           Model server unreachable
+          <button
+            type="button"
+            className="link"
+            onClick={() => {
+              const { refreshModels, toast } = useApp.getState();
+              if (!isTauri()) return void refreshModels();
+              void desktop
+                .ensureOllama()
+                .then((r) => {
+                  if (!r.running) toast('error', r.message ?? 'Ollama could not be started.');
+                  return refreshModels();
+                })
+                .catch(() => refreshModels());
+            }}
+          >
+            {isTauri() ? 'Start / retry' : 'Retry'}
+          </button>
         </span>
       )}
       {swapping && (

@@ -141,6 +141,7 @@ function Item({ item }: { item: ChatItem }) {
       return (
         <div className={`msg msg-final${item.aborted ? ' aborted' : ''}`}>
           {item.text}
+          {item.retryable && <RetryButton />}
           {item.verified !== null && !item.aborted && (
             <div className={`small ${item.verified ? 'ok' : 'bad'}`}>
               {item.verified ? '✓ Checks passed' : '✗ Checks failed'}
@@ -149,6 +150,59 @@ function Item({ item }: { item: ChatItem }) {
         </div>
       );
   }
+}
+
+function RetryButton() {
+  const running = useApp((s) => s.taskId !== null);
+  const connected = useApp((s) => s.status === 'connected');
+  return (
+    <div className="card-actions">
+      <button
+        type="button"
+        disabled={running || !connected}
+        onClick={() => useApp.getState().retryLastTask()}
+      >
+        ↻ Try again
+      </button>
+    </div>
+  );
+}
+
+function ChatHistory({ disabled }: { disabled: boolean }) {
+  const chats = useApp((s) => s.chats);
+  const current = useApp((s) => s.currentChat);
+  const { chatNew, chatOpen, chatDelete } = useApp.getState();
+  return (
+    <div className="chat-history">
+      <select
+        aria-label="Chat history"
+        value={current ?? ''}
+        disabled={disabled}
+        onChange={(e) => (e.target.value === '' ? chatNew() : chatOpen(e.target.value))}
+        title="Earlier chats in this project"
+      >
+        <option value="">New chat</option>
+        {chats.map((c) => (
+          <option key={c.id} value={c.id}>
+            {c.title} · {new Date(c.updatedAt).toLocaleDateString()}
+          </option>
+        ))}
+      </select>
+      <button type="button" className="icon" title="New chat" disabled={disabled} onClick={chatNew}>
+        ＋
+      </button>
+      <button
+        type="button"
+        className="icon"
+        title="Delete this chat"
+        aria-label="Delete this chat"
+        disabled={disabled || current === null}
+        onClick={() => current && chatDelete(current)}
+      >
+        🗑
+      </button>
+    </div>
+  );
 }
 
 function ContextMeter() {
@@ -220,6 +274,7 @@ export function AgentPanel({ onOpenSettings }: { onOpenSettings: () => void }) {
           ⚙
         </button>
       </div>
+      <ChatHistory disabled={running || !connected} />
       <div className="seg" role="radiogroup" aria-label="Approval mode">
         {MODES.map((m) => (
           <button

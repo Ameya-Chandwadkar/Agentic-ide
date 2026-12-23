@@ -1,4 +1,4 @@
-import { appendFile, mkdir, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 export interface SessionLogEntry {
@@ -67,4 +67,16 @@ export async function ensureLocalpilotDir(workspaceRoot: string): Promise<string
   await mkdir(path.join(dir, 'sessions'), { recursive: true });
   await writeFile(path.join(dir, '.gitignore'), '*\n', { flag: 'wx' }).catch(() => undefined);
   return path.join(dir, 'sessions');
+}
+
+/** Keeps the newest `keep` session logs in `dir` (ids sort by time) and deletes the rest. */
+export async function pruneOldLogs(dir: string, keep = 40): Promise<void> {
+  try {
+    const files = (await readdir(dir)).filter((f) => f.endsWith('.jsonl')).sort();
+    for (const f of files.slice(0, Math.max(0, files.length - keep))) {
+      await rm(path.join(dir, f), { force: true });
+    }
+  } catch {
+    /* housekeeping only */
+  }
 }

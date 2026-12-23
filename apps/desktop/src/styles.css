@@ -936,3 +936,40 @@ textarea {
 .boundary pre {
   white-space: pre-wrap;
 }
+
+/* --- chat history, model log, offline hint ------------------------------------------------- */
+.chat-history {
+  display: flex;
+  gap: 4px;
+  padding: 0 8px 6px;
+}
+.chat-history select {
+  flex: 1;
+  min-width: 0;
+}
+.dbg-entry {
+  border-bottom: 1px solid var(--line);
+  padding: 4px 8px;
+}
+.dbg-entry > summary {
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dbg-entry .code {
+  max-height: 320px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.dbg-model_error > summary,
+.dbg-repair > summary {
+  color: var(--warn);
+}
+.offline .link {
+  margin-left: 8px;
+}
+.warn {
+  color: var(--warn);
+}

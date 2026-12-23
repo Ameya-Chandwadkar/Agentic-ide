@@ -1,6 +1,9 @@
 import { randomUUID } from 'node:crypto';
+import path from 'node:path';
 import { type LlmClient, type ModelRouter, isLlmError } from '@localpilot/llm';
 import {
+  type ChatRecord,
+  type ChatSummary,
   type ClientMessage,
   DEFAULT_SETTINGS,
   type InsightEntry,
@@ -9,12 +12,20 @@ import {
 } from '@localpilot/protocol';
 import { type PipelineEvent, runPipeline } from '../agent/pipeline.js';
 import { Explainer } from '../insight/explainer.js';
+import { type LoadedProjectConfig, loadProjectConfig } from '../project-config.js';
+import {
+  type ChatStore,
+  FileChatStore,
+  MAX_REPLAY_RECORDS,
+  MemoryChatStore,
+} from '../session/chat-store.js';
 import {
   FileSessionLog,
   MemorySessionLog,
   type SessionLog,
   ensureLocalpilotDir,
   newSessionId,
+  pruneOldLogs,
 } from '../session/session-log.js';
 import type { ApprovalRequest } from '../tools/executor.js';
 import { ChangeSet, FileConflictError } from '../workspace/change-set.js';
@@ -29,8 +40,31 @@ export interface SessionOptions {
   initialSettings?: Partial<Settings>;
   /** Replaceable for tests. */
   createClient?: (s: Settings) => LlmClient;
-  /** Write `.localpilot/sessions/*.jsonl`. Default true. */
+  /** Write `.localpilot/sessions/*.jsonl` and saved chats. Default true. */
   persistLogs?: boolean;
+  /** Replaceable for tests. */
+  chatStore?: ChatStore;
+}
+
+/** Log entries sent to the UI are cut to this many characters of JSON. */
+const MAX_LOG_WIRE_CHARS = 60_000;
+
+/** Forwards every log entry (except the event stream the UI already gets) to the debug panel. */
+class TeeLog implements SessionLog {
+  constructor(
+    private readonly inner: SessionLog,
+    private readonly forward: (kind: string, data: unknown) => void,
+  ) {}
+  get id(): string {
+    return this.inner.id;
+  }
+  append(kind: string, data: unknown): void {
+    this.inner.append(kind, data);
+    if (kind !== 'event') this.forward(kind, data);
+  }
+  flush(): Promise<void> {
+    return this.inner.flush();
+  }
 }
 
 interface Backend {
@@ -69,10 +103,52 @@ export class AgentSession {
   private task: RunningTask | undefined;
   private readonly approvals = new Map<string, (approved: boolean) => void>();
   private readonly makeClient: (s: Settings) => LlmClient;
+  private readonly chatStore: ChatStore;
+  private project: LoadedProjectConfig = {
+    warnings: [],
+    settings: {},
+    tools: {},
+    ignore: [],
+    autoRun: [],
+  };
+  private chatId: string | null = null;
+  private records: ChatRecord[] = [];
+  private chatList: ChatSummary[] = [];
+  private lastProjectNotice = '';
 
   constructor(private readonly opts: SessionOptions) {
     this.settings = Settings.parse({ ...DEFAULT_SETTINGS, ...opts.initialSettings });
     this.makeClient = opts.createClient ?? createClient;
+    this.chatStore =
+      opts.chatStore ??
+      (opts.persistLogs === false
+        ? new MemoryChatStore()
+        : new FileChatStore(path.join(opts.workspace.root, '.localpilot', 'chats')));
+  }
+
+  /**
+   * Reads `.localpilot.json` and the latest saved chat. Call once before serving. Settings
+   * precedence: defaults < project file < explicit options (CLI flags) < changes made in the UI.
+   */
+  async init(): Promise<void> {
+    this.project = await loadProjectConfig(this.opts.workspace.root);
+    // `verify` is applied live at task time instead, so editing the file takes effect at once.
+    const { verifyCommands: _live, ...seed } = this.project.settings;
+    void _live;
+    this.settings = Settings.parse({ ...DEFAULT_SETTINGS, ...seed, ...this.opts.initialSettings });
+    try {
+      this.chatId = await this.chatStore.latest();
+      this.records = this.chatId ? await this.chatStore.load(this.chatId) : [];
+      this.chatList = await this.chatStore.list();
+    } catch {
+      this.chatId = null;
+      this.records = [];
+    }
+  }
+
+  /** Patterns from `.localpilot.json` for the explorer and file watcher. */
+  get ignorePatterns(): readonly string[] {
+    return this.project.ignore;
   }
 
   get currentSettings(): Settings {
@@ -115,7 +191,27 @@ export class AgentSession {
         pending: pendingChanges(this.changes),
         canUndo: this.changes.snapshots().length > 0,
       },
+      ...this.projectNotices(),
+      { type: 'chats', current: this.chatId, chats: this.chatList },
+      { type: 'chat_history', chatId: this.chatId, records: this.records },
     ];
+  }
+
+  private projectNotices(): ServerMessage[] {
+    const out: ServerMessage[] = this.project.warnings.map((message) => ({
+      type: 'notice' as const,
+      level: 'warning' as const,
+      message,
+    }));
+    if (this.project.autoRun.length > 0) {
+      const unique = [...new Set(this.project.autoRun)];
+      out.push({
+        type: 'notice',
+        level: 'info',
+        message: `.localpilot.json lets these commands run without asking: ${unique.join(', ')}`,
+      });
+    }
+    return out;
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -145,6 +241,14 @@ export class AgentSession {
         return;
       case 'list_models':
         await this.listModels(msg.requestId);
+        return;
+      case 'chat_list':
+        await this.refreshChats(msg.requestId);
+        return;
+      case 'chat_open':
+      case 'chat_new':
+      case 'chat_delete':
+        await this.chatAction(msg);
         return;
       default:
         // fs_* and ping are handled by the transport layer.
@@ -247,9 +351,8 @@ export class AgentSession {
         verified?: boolean | null;
         steps?: number;
       } = {},
-    ) =>
-      this.send({
-        type: 'task_finished',
+    ) => {
+      const finished = {
         taskId,
         status,
         message,
@@ -257,7 +360,16 @@ export class AgentSession {
         verified: extra.verified ?? null,
         steps: extra.steps ?? 0,
         ...(extra.reason ? { reason: extra.reason } : {}),
-      });
+      };
+      this.record({ kind: 'finished', at: new Date().toISOString(), ...finished });
+      this.send({ type: 'task_finished', ...finished });
+    };
+
+    await this.ensureChat();
+    this.record({ kind: 'user', at: new Date().toISOString(), taskId, text: task });
+    // The project file may have been edited since the last task.
+    this.project = await loadProjectConfig(this.opts.workspace.root);
+    this.announceProjectChanges();
 
     // Re-read the installed models for every task (the user may have pulled or removed one).
     this.backend?.explainer.stop();
@@ -274,14 +386,23 @@ export class AgentSession {
       return;
     }
 
-    const log: SessionLog =
-      this.opts.persistLogs === false
-        ? new MemorySessionLog()
-        : new FileSessionLog(await ensureLocalpilotDir(this.opts.workspace.root), newSessionId());
+    let base: SessionLog;
+    if (this.opts.persistLogs === false) base = new MemorySessionLog();
+    else {
+      const dir = await ensureLocalpilotDir(this.opts.workspace.root);
+      void pruneOldLogs(dir);
+      base = new FileSessionLog(dir, newSessionId());
+    }
+    const log = new TeeLog(base, (kind, data) => this.sendLog(taskId, kind, data));
 
     const emit = (e: PipelineEvent) => {
       const wire = toWireEvent(e);
-      if (wire) this.send({ type: 'event', taskId, event: wire });
+      if (wire) {
+        this.send({ type: 'event', taskId, event: wire });
+        // Streamed tokens are only useful live; everything else rebuilds the transcript later.
+        if (wire.type !== 'token')
+          this.record({ kind: 'event', at: new Date().toISOString(), taskId, event: wire });
+      }
       backend.explainer.push(e);
       if (e.type === 'diff_proposed') this.sendChanges();
     };
@@ -289,6 +410,10 @@ export class AgentSession {
 
     try {
       const s = this.settings;
+      const verify =
+        s.verifyCommands.length > 0
+          ? s.verifyCommands
+          : (this.project.settings.verifyCommands ?? []);
       const result = await runPipeline({
         client: backend.client,
         router: backend.router,
@@ -300,7 +425,8 @@ export class AgentSession {
         changes: this.changes,
         usePlanner: s.usePlanner,
         useReviewer: s.useReviewer,
-        ...(s.verifyCommands.length > 0 ? { verifyCommands: s.verifyCommands } : {}),
+        ...(verify.length > 0 ? { verifyCommands: verify } : {}),
+        config: this.project.tools,
         signal,
         log,
         onEvent: emit,
@@ -319,7 +445,123 @@ export class AgentSession {
       this.currentEmit = undefined;
       await log.flush();
       this.sendChanges();
+      await this.refreshChats();
     }
+  }
+
+  // --- chats and logs ----------------------------------------------------------------------------
+
+  private async ensureChat(): Promise<void> {
+    if (this.chatId) return;
+    try {
+      this.chatId = await this.chatStore.create();
+      this.records = [];
+    } catch (err) {
+      this.notice('warning', `Chat history is unavailable: ${(err as Error).message}`);
+    }
+  }
+
+  private record(rec: ChatRecord): void {
+    this.records.push(rec);
+    if (this.records.length > MAX_REPLAY_RECORDS)
+      this.records.splice(0, this.records.length - MAX_REPLAY_RECORDS);
+    if (!this.chatId) return;
+    try {
+      this.chatStore.append(this.chatId, rec);
+    } catch {
+      /* history is best effort; never fail the task over it */
+    }
+  }
+
+  private async refreshChats(requestId?: string): Promise<void> {
+    try {
+      this.chatList = await this.chatStore.list();
+    } catch {
+      /* keep the previous list */
+    }
+    this.send({
+      type: 'chats',
+      ...(requestId ? { requestId } : {}),
+      current: this.chatId,
+      chats: this.chatList,
+    });
+  }
+
+  private async chatAction(
+    msg: Extract<ClientMessage, { type: 'chat_open' | 'chat_new' | 'chat_delete' }>,
+  ): Promise<void> {
+    if (this.task) {
+      this.send({
+        type: 'error',
+        requestId: msg.requestId,
+        code: 'busy',
+        message: 'Finish or stop the running task before switching chats.',
+      });
+      return;
+    }
+    try {
+      if (msg.type === 'chat_new') {
+        this.chatId = null;
+        this.records = [];
+      } else if (msg.type === 'chat_open') {
+        this.records = await this.chatStore.load(msg.chatId);
+        this.chatId = msg.chatId;
+      } else {
+        await this.chatStore.remove(msg.chatId);
+        if (msg.chatId === this.chatId) {
+          this.chatId = null;
+          this.records = [];
+        }
+      }
+    } catch (err) {
+      this.send({
+        type: 'error',
+        requestId: msg.requestId,
+        code: 'chat_failed',
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+    this.send({
+      type: 'chat_history',
+      requestId: msg.requestId,
+      chatId: this.chatId,
+      records: this.records,
+    });
+    await this.refreshChats(msg.requestId);
+  }
+
+  private sendLog(taskId: string, kind: string, data: unknown): void {
+    let json: string;
+    try {
+      json = JSON.stringify(data) ?? 'null';
+    } catch {
+      json = JSON.stringify(String(data));
+    }
+    const cut = json.length > MAX_LOG_WIRE_CHARS;
+    const shown = cut
+      ? {
+          preview: `${json.slice(0, MAX_LOG_WIRE_CHARS / 2)}\n… [${json.length - MAX_LOG_WIRE_CHARS} characters cut] …\n${json.slice(-MAX_LOG_WIRE_CHARS / 2)}`,
+        }
+      : data;
+    this.send({
+      type: 'log_entry',
+      entry: {
+        at: new Date().toISOString(),
+        kind,
+        taskId,
+        data: shown,
+        ...(cut ? { truncated: true } : {}),
+      },
+    });
+  }
+
+  /** Tells the UI about problems in `.localpilot.json`, once per distinct content. */
+  private announceProjectChanges(): void {
+    const key = JSON.stringify([this.project.warnings, this.project.autoRun]);
+    if (key === this.lastProjectNotice) return;
+    this.lastProjectNotice = key;
+    if (key === '[[],[]]') return;
+    for (const m of this.projectNotices()) this.send(m);
   }
 
   // --- approvals -------------------------------------------------------------------------------

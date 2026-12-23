@@ -16,6 +16,7 @@ import {
 } from '@localpilot/llm';
 import { type AgentEvent } from './agent/loop.js';
 import { type PipelineEvent, runPipeline } from './agent/pipeline.js';
+import { loadProjectConfig } from './project-config.js';
 import { readyLine, startServer } from './server/server.js';
 import { Explainer } from './insight/explainer.js';
 import { FileSessionLog, ensureLocalpilotDir, newSessionId } from './session/session-log.js';
@@ -229,20 +230,23 @@ export async function main(argv: readonly string[]): Promise<number> {
   }
 
   try {
-    const mode = oneOf(values.mode ?? 'ask-destructive', MODES, '--mode');
+    const workspace = await Workspace.open(values.workspace ?? process.cwd());
+    // Flags beat `.localpilot.json`, which beats the built-in defaults.
+    const project = await loadProjectConfig(workspace.root);
+    for (const w of project.warnings) process.stderr.write(`warning: ${w}\n`);
+    const mode = oneOf(values.mode ?? project.settings.mode ?? 'ask-destructive', MODES, '--mode');
     const strategy = oneOf(values.strategy ?? 'envelope', STRATEGIES, '--strategy');
     const backend = oneOf(values.backend ?? 'ollama', ['ollama', 'openai'] as const, '--backend');
-    const maxSteps = intArg(values['max-steps'], 25, '--max-steps');
-    const numCtx = intArg(values['num-ctx'], 8192, '--num-ctx');
-    const perRole = parseRoleModels(values.models);
-    const workspace = await Workspace.open(values.workspace ?? process.cwd());
+    const maxSteps = intArg(values['max-steps'], project.settings.maxSteps ?? 25, '--max-steps');
+    const numCtx = intArg(values['num-ctx'], project.settings.numCtx ?? 8192, '--num-ctx');
+    const perRole = { ...project.settings.roles, ...parseRoleModels(values.models) };
 
     const client: LlmClient =
       backend === 'ollama'
         ? new OllamaClient(values.endpoint ? { baseUrl: values.endpoint } : {})
         : new OpenAICompatClient(values.endpoint ? { baseUrl: values.endpoint } : {});
 
-    const requested: string | undefined = values.model;
+    const requested: string | undefined = values.model ?? project.settings.model;
     const installed = await client.listModels();
     const budgetBytes =
       values['budget-gb'] === undefined
@@ -319,11 +323,14 @@ export async function main(argv: readonly string[]): Promise<number> {
       maxSteps,
       strategy,
       ...(log ? { log } : {}),
+      config: project.tools,
       ...(values['no-verify'] === true
         ? { verifyCommands: [] }
         : values.verify && values.verify.length > 0
           ? { verifyCommands: values.verify }
-          : {}),
+          : project.settings.verifyCommands
+            ? { verifyCommands: project.settings.verifyCommands }
+            : {}),
       signal: controller.signal,
       onEvent: (e) => {
         explainer?.push(e);

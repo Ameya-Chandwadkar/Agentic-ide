@@ -1,9 +1,11 @@
 import { create } from 'zustand';
 import {
   type ApprovalRequestWire,
+  type ChatSummary,
   DEFAULT_SETTINGS,
   type FsEntry,
   type InsightEntry,
+  type LogEntryWire,
   type PendingChangeWire,
   type ServerMessage,
   type Settings,
@@ -19,6 +21,7 @@ import {
   addUser,
   applyEvent,
   emptyTask,
+  replayRecords,
   resolveApproval,
   type TaskView,
 } from './chat.js';
@@ -79,6 +82,10 @@ export interface AppState {
   showBottom: boolean;
   toasts: Toast[];
   debug: DebugLine[];
+  /** Structured log entries (raw prompts and replies, repairs, handoffs) from the agent. */
+  logs: LogEntryWire[];
+  chats: ChatSummary[];
+  currentChat: string | null;
 
   // actions
   openFolder(path?: string): Promise<void>;
@@ -105,6 +112,11 @@ export interface AppState {
   deleteEntry(path: string): Promise<void>;
   runTask(text: string): void;
   stopTask(): void;
+  retryLastTask(): void;
+  chatNew(): void;
+  chatOpen(chatId: string): void;
+  chatDelete(chatId: string): void;
+  clearLogs(): void;
   answerApproval(approvalId: string, approved: boolean): void;
   changesAction(
     action: 'accept' | 'reject' | 'accept_all' | 'reject_all' | 'undo',
@@ -128,6 +140,7 @@ let toastId = 0;
 let taskCounter = 0;
 let revealNonce = 0;
 let conn: AgentConnection | undefined;
+let modelsRetry: ReturnType<typeof setTimeout> | undefined;
 let sidecarEndpoint: Endpoint | null = null;
 const unlisteners: (() => void)[] = [];
 
@@ -160,6 +173,23 @@ export const useApp = create<AppState>((set, get) => {
       case 'approval_resolved':
         set((s) => ({ task: resolveApproval(s.task, msg.approvalId, msg.approved) }));
         return;
+      case 'chats':
+        set({ chats: msg.chats, currentChat: msg.current });
+        return;
+      case 'chat_history': {
+        const { view, unfinished } = replayRecords(msg.records);
+        const running = get().taskId !== null;
+        set({
+          task:
+            unfinished !== undefined && !running
+              ? addInfo(view, 'warning', 'The agent stopped before this task finished.')
+              : view,
+        });
+        return;
+      }
+      case 'log_entry':
+        set((s) => ({ logs: [...s.logs.slice(-299), msg.entry] }));
+        return;
       case 'task_finished':
         set((s) => {
           const settled = { ...s.task, live: '', working: undefined, swapping: undefined };
@@ -167,7 +197,14 @@ export const useApp = create<AppState>((set, get) => {
           const alreadyShown = settled.items.at(-1)?.kind === 'final';
           return {
             taskId: null,
-            task: alreadyShown ? settled : addFinal(settled, msg.message, msg.status === 'aborted'),
+            task: alreadyShown
+              ? settled
+              : addFinal(
+                  settled,
+                  msg.message,
+                  msg.status === 'aborted',
+                  msg.reason === 'model_error',
+                ),
           };
         });
         void get().refreshModels();
@@ -203,7 +240,7 @@ export const useApp = create<AppState>((set, get) => {
         void onFsChanged(msg.paths);
         return;
       case 'error':
-        if (msg.requestId === undefined) {
+        if (msg.requestId === undefined || /^c[nod]-/.test(msg.requestId)) {
           get().toast('error', msg.message);
           if (msg.code === 'agent_crash' || msg.code === 'model_backend') {
             set((s) => ({ task: addInfo(s.task, 'error', msg.message) }));
@@ -275,6 +312,9 @@ export const useApp = create<AppState>((set, get) => {
     showBottom: true,
     toasts: [],
     debug: [],
+    logs: [],
+    chats: [],
+    currentChat: null,
 
     async openFolder(path) {
       try {
@@ -327,6 +367,8 @@ export const useApp = create<AppState>((set, get) => {
     },
 
     disconnect() {
+      if (modelsRetry) clearTimeout(modelsRetry);
+      modelsRetry = undefined;
       conn?.stop();
       conn = undefined;
       set({ status: 'idle', workspace: undefined });
@@ -353,9 +395,15 @@ export const useApp = create<AppState>((set, get) => {
     },
 
     async refreshModels() {
+      if (modelsRetry) {
+        clearTimeout(modelsRetry);
+        modelsRetry = undefined;
+      }
       try {
         const reply = await req({ type: 'list_models' });
         if (reply.type === 'models') {
+          // While the model server is down keep checking, so the status recovers by itself.
+          if (reply.error && conn) modelsRetry = setTimeout(() => void get().refreshModels(), 5000);
           set({
             models: {
               installed: reply.installed,
@@ -555,6 +603,22 @@ export const useApp = create<AppState>((set, get) => {
       set((s) => ({ taskId, task: { ...addUser(s.task, trimmed), live: '' }, rightTab: 'agent' }));
     },
 
+    retryLastTask() {
+      const last = get().task.items.findLast((i) => i.kind === 'user');
+      if (last?.kind === 'user') get().runTask(last.text);
+    },
+    chatNew() {
+      conn?.send({ type: 'chat_new', requestId: `cn-${Date.now()}` });
+    },
+    chatOpen(chatId) {
+      conn?.send({ type: 'chat_open', requestId: `co-${Date.now()}`, chatId });
+    },
+    chatDelete(chatId) {
+      conn?.send({ type: 'chat_delete', requestId: `cd-${Date.now()}`, chatId });
+    },
+    clearLogs() {
+      set({ logs: [] });
+    },
     stopTask() {
       conn?.send({ type: 'stop' });
     },

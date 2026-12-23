@@ -84,7 +84,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     ...(opts.createClient ? { createClient: opts.createClient } : {}),
     ...(opts.persistLogs === undefined ? {} : { persistLogs: opts.persistLogs }),
   });
-  const fs = new FsService(opts.workspace);
+  await session.init();
+  const fs = new FsService(opts.workspace, session.ignorePatterns);
 
   const wss = new WebSocketServer({
     host: '127.0.0.1',
@@ -104,7 +105,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const watcher =
     opts.watch === false
       ? undefined
-      : watchWorkspace(opts.workspace.root, (paths) => broadcast({ type: 'fs_changed', paths }));
+      : watchWorkspace(opts.workspace.root, (paths) => broadcast({ type: 'fs_changed', paths }), {
+          extraIgnores: session.ignorePatterns,
+        });
 
   const fsError = (ws: WebSocket, requestId: string, err: unknown) => {
     const code = err instanceof FsError ? err.code : 'fs_error';

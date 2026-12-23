@@ -200,6 +200,48 @@ export const RunningModelWire = z.object({
 
 const Rid = { requestId: z.string().min(1) };
 
+// ---------------------------------------------------------------------------------------------
+// Saved chats and structured logs
+// ---------------------------------------------------------------------------------------------
+
+/** One line of a saved chat. Replaying them through the chat reducer rebuilds the transcript. */
+export const ChatRecord = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('user'), at: z.string(), taskId: z.string(), text: z.string() }),
+  z.object({ kind: z.literal('event'), at: z.string(), taskId: z.string(), event: WireEvent }),
+  z.object({
+    kind: z.literal('finished'),
+    at: z.string(),
+    taskId: z.string(),
+    status: z.enum(['done', 'aborted']),
+    message: z.string(),
+    reason: z.string().optional(),
+    verified: z.boolean().nullable(),
+    steps: z.number(),
+    changedFiles: z.array(z.string()),
+  }),
+]);
+export type ChatRecord = z.infer<typeof ChatRecord>;
+
+export const ChatSummary = z.object({
+  id: z.string(),
+  /** First line of the first request. */
+  title: z.string(),
+  updatedAt: z.string(),
+  tasks: z.number().int(),
+});
+export type ChatSummary = z.infer<typeof ChatSummary>;
+
+/** A structured log line (raw prompt, raw reply, repair, handoff, …) for the debug panel. */
+export const LogEntryWire = z.object({
+  at: z.string(),
+  kind: z.string(),
+  taskId: z.string().optional(),
+  data: z.unknown(),
+  /** True when `data` was shortened to keep the message small. */
+  truncated: z.boolean().optional(),
+});
+export type LogEntryWire = z.infer<typeof LogEntryWire>;
+
 export const ClientMessage = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('hello'),
@@ -235,6 +277,10 @@ export const ClientMessage = z.discriminatedUnion('type', [
     line: z.number().int().optional(),
   }),
   z.object({ type: z.literal('list_models'), ...Rid }),
+  z.object({ type: z.literal('chat_list'), ...Rid }),
+  z.object({ type: z.literal('chat_open'), ...Rid, chatId: z.string().min(1) }),
+  z.object({ type: z.literal('chat_new'), ...Rid }),
+  z.object({ type: z.literal('chat_delete'), ...Rid, chatId: z.string().min(1) }),
   z.object({ type: z.literal('fs_list'), ...Rid, path: z.string() }),
   z.object({ type: z.literal('fs_read'), ...Rid, path: z.string() }),
   z.object({
@@ -309,6 +355,20 @@ export const ServerMessage = z.discriminatedUnion('type', [
     message: z.string(),
   }),
   z.object({ type: z.literal('settings'), settings: Settings }),
+  z.object({
+    type: z.literal('chats'),
+    requestId: z.string().optional(),
+    /** Chat that new tasks are added to; null until the first task of a new chat. */
+    current: z.string().nullable(),
+    chats: z.array(ChatSummary),
+  }),
+  z.object({
+    type: z.literal('chat_history'),
+    requestId: z.string().optional(),
+    chatId: z.string().nullable(),
+    records: z.array(ChatRecord),
+  }),
+  z.object({ type: z.literal('log_entry'), entry: LogEntryWire }),
   z.object({
     type: z.literal('models'),
     requestId: z.string(),

@@ -1,5 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { afterEach, describe, expect, it } from 'vitest';
+import { LlmError } from '@localpilot/llm';
+import { MemorySessionLog } from '../session/session-log.js';
 import { FakeLlmClient, finalReply, toolReply } from '../testing/fake-llm.js';
 import { type TempWorkspace, createTempWorkspace } from '../testing/temp-workspace.js';
 import { type AgentEvent, type AgentOptions, runAgent } from './loop.js';
@@ -107,6 +109,70 @@ describe('runAgent', () => {
     const result = await promise;
     expect(result).toMatchObject({ status: 'aborted', reason: 'invalid_model_output' });
     expect(client.calls).toBeLessThanOrEqual(6);
+  });
+
+  it('retries when the model server is briefly unreachable, then carries on', async () => {
+    t = await createTempWorkspace({ 'add.js': SRC });
+    const down = () => {
+      throw new LlmError('connection', 'Cannot reach Ollama at http://localhost:11434');
+    };
+    const client = new FakeLlmClient([down, down, finalReply('all good')]);
+    const { promise, events } = run(client, { retryDelaysMs: [0, 0, 0] });
+    expect(await promise).toMatchObject({ status: 'done', message: 'all good' });
+    const warnings = events.flatMap((e) => (e.type === 'warning' ? [e.message] : []));
+    expect(warnings).toHaveLength(2);
+    expect(warnings[0]).toMatch(/not reachable.*Retrying.*1\/3/);
+  });
+
+  it('gives up with a clear message once the retries are used up', async () => {
+    t = await createTempWorkspace({ 'add.js': SRC });
+    const down = () => {
+      throw new LlmError('connection', 'Cannot reach Ollama at http://localhost:11434');
+    };
+    const client = new FakeLlmClient([down, down, down]);
+    const result = await run(client, { retryDelaysMs: [0, 0] }).promise;
+    expect(result).toMatchObject({ status: 'aborted', reason: 'model_error' });
+    expect(result.message).toMatch(/Cannot reach Ollama/);
+    expect(client.calls).toBe(3);
+  });
+
+  it('does not retry errors that retrying cannot fix', async () => {
+    t = await createTempWorkspace({ 'add.js': SRC });
+    const missing = () => {
+      throw new LlmError('model_not_found', 'Model "x" is not installed');
+    };
+    const client = new FakeLlmClient([missing, finalReply('never')]);
+    const result = await run(client, { retryDelaysMs: [0, 0] }).promise;
+    expect(result).toMatchObject({ status: 'aborted', reason: 'model_error' });
+    expect(client.calls).toBe(1);
+  });
+
+  it('stops waiting between retries when the user presses Stop', async () => {
+    t = await createTempWorkspace({ 'add.js': SRC });
+    const controller = new AbortController();
+    const down = () => {
+      throw new LlmError('connection', 'down');
+    };
+    const client = new FakeLlmClient([down, down]);
+    const { promise } = run(client, { retryDelaysMs: [60_000], signal: controller.signal });
+    setTimeout(() => controller.abort(), 20);
+    expect(await promise).toMatchObject({ status: 'aborted', reason: 'stopped' });
+  });
+
+  it('logs the raw prompt and reply of every model call, and repairs', async () => {
+    t = await createTempWorkspace({ 'add.js': SRC });
+    const log = new MemorySessionLog();
+    const client = new FakeLlmClient(['```json\n' + finalReply('fenced') + '\n```']);
+    await run(client, { log }).promise;
+    const prompts = log.of('prompt') as { step: number; model: string; messages: unknown[] }[];
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toMatchObject({ step: 1, model: 'fake-coder:7b' });
+    expect(prompts[0]?.messages.length).toBeGreaterThan(1);
+    expect(log.of('response')[0]).toMatchObject({
+      ok: true,
+      rawReply: expect.stringContaining('fenced'),
+    });
+    expect(log.of('repair')[0]).toMatchObject({ kind: 'deterministic', step: 1 });
   });
 
   it('stops at the step limit', async () => {

@@ -283,4 +283,103 @@ describe('app store with a fake sidecar', () => {
       text: 'A task is already running.',
     });
   });
+
+  it('restores the transcript from chat_history and tracks the chat list', async () => {
+    const s = await connectStore();
+    s.receive({
+      type: 'chats',
+      current: 'c1',
+      chats: [{ id: 'c1', title: 'fix add', updatedAt: '2026-01-01T00:00:00Z', tasks: 1 }],
+    });
+    s.receive({
+      type: 'chat_history',
+      chatId: 'c1',
+      records: [
+        { kind: 'user', at: 't', taskId: 'a', text: 'fix add' },
+        {
+          kind: 'finished',
+          at: 't',
+          taskId: 'a',
+          status: 'done',
+          message: 'Fixed',
+          verified: true,
+          steps: 2,
+          changedFiles: [],
+        },
+      ],
+    });
+    const st = useApp.getState();
+    expect(st.currentChat).toBe('c1');
+    expect(st.chats).toHaveLength(1);
+    expect(st.task.items.map((i) => i.kind)).toEqual(['user', 'final']);
+
+    useApp.getState().chatOpen('c1');
+    useApp.getState().chatNew();
+    useApp.getState().chatDelete('c1');
+    expect(s.sent.filter((m) => String(m.type).startsWith('chat_')).map((m) => m.type)).toEqual([
+      'chat_open',
+      'chat_new',
+      'chat_delete',
+    ]);
+  });
+
+  it('flags a task the sidecar lost, but not one that is still running', async () => {
+    const s = await connectStore();
+    const unfinished = { kind: 'user', at: 't', taskId: 'a', text: 'x' } as const;
+    s.receive({ type: 'chat_history', chatId: 'c', records: [unfinished] });
+    expect(useApp.getState().task.items.at(-1)).toMatchObject({ kind: 'info', level: 'warning' });
+
+    useApp.setState({ taskId: 'a' });
+    s.receive({ type: 'chat_history', chatId: 'c', records: [unfinished] });
+    expect(useApp.getState().task.items.map((i) => i.kind)).toEqual(['user']);
+  });
+
+  it('collects structured log entries, and retries the last request after a model error', async () => {
+    const s = await connectStore();
+    s.receive({
+      type: 'log_entry',
+      entry: { at: 't', kind: 'prompt', taskId: 'a', data: { step: 1 } },
+    });
+    expect(useApp.getState().logs).toHaveLength(1);
+    useApp.getState().clearLogs();
+    expect(useApp.getState().logs).toEqual([]);
+
+    useApp.getState().runTask('fix it');
+    const first = sentOf(s, 'run_task')[0]?.taskId as string;
+    s.receive({
+      type: 'task_finished',
+      taskId: first,
+      status: 'aborted',
+      reason: 'model_error',
+      message: 'Cannot reach Ollama',
+      changedFiles: [],
+      verified: null,
+      steps: 0,
+    });
+    expect(useApp.getState().task.items.at(-1)).toMatchObject({ retryable: true });
+    useApp.getState().retryLastTask();
+    expect(sentOf(s, 'run_task')).toHaveLength(2);
+    expect(sentOf(s, 'run_task')[1]).toMatchObject({ task: 'fix it' });
+  });
+
+  it('keeps checking the model server while it is down', async () => {
+    const s = await connectStore();
+    const asked = () => sentOf(s, 'list_models').length;
+    const before = asked();
+    const refresh = useApp.getState().refreshModels();
+    await vi.advanceTimersByTimeAsync(0);
+    const req = sentOf(s, 'list_models').at(-1);
+    s.receive({
+      type: 'models',
+      requestId: req?.requestId,
+      installed: [],
+      running: [],
+      budgetBytes: 1,
+      error: 'Cannot reach Ollama',
+    });
+    await refresh;
+    expect(asked()).toBe(before + 1);
+    await vi.advanceTimersByTimeAsync(5100);
+    expect(asked()).toBe(before + 2);
+  });
 });

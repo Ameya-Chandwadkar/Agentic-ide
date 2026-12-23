@@ -43,6 +43,8 @@ export interface PipelineOptions {
   useReviewer?: boolean;
   temperature?: number;
   strategy?: StrategyMode;
+  /** Pauses between retries when the model server is unreachable (tests pass `[]`). */
+  retryDelaysMs?: readonly number[];
 }
 
 export interface PipelineResult extends AgentRunResult {
@@ -75,12 +77,20 @@ const MEMORY_ERROR = /memory|failed to load|runner|oom|cuda|alloc/i;
 export async function runPipeline(opts: PipelineOptions): Promise<PipelineResult> {
   const log = opts.log ?? new MemorySessionLog(newSessionId());
   const emit = (e: PipelineEvent) => {
-    log.append(
-      'event',
-      e.type === 'tool_result'
-        ? { ...e, execution: undefined, tool: e.execution.tool, ok: e.execution.result.ok }
-        : e,
-    );
+    // Raw model text is logged once per call by the loop ('prompt' / 'response'), not per token.
+    if (e.type !== 'model_delta')
+      log.append(
+        'event',
+        e.type === 'tool_result'
+          ? {
+              ...e,
+              execution: undefined,
+              tool: e.execution.tool,
+              ok: e.execution.result.ok,
+              output: e.execution.result.output.slice(0, 4000),
+            }
+          : e,
+      );
     opts.onEvent?.(e);
   };
   const unsubscribe = opts.router.subscribe((event) => emit({ type: 'router', event }));
@@ -103,6 +113,8 @@ export async function runPipeline(opts: PipelineOptions): Promise<PipelineResult
     ...(opts.temperature === undefined ? {} : { temperature: opts.temperature }),
     ...(opts.strategy ? { strategy: opts.strategy } : {}),
     changes,
+    log,
+    ...(opts.retryDelaysMs ? { retryDelaysMs: opts.retryDelaysMs } : {}),
     onEvent: track,
   };
 

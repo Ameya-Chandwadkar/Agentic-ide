@@ -1,6 +1,15 @@
 import type { WireEvent } from '@localpilot/protocol';
 import { describe, expect, it } from 'vitest';
-import { addApproval, addFinal, addUser, applyEvent, emptyTask, resolveApproval } from './chat.js';
+import type { ChatRecord } from '@localpilot/protocol';
+import {
+  addApproval,
+  addFinal,
+  addUser,
+  applyEvent,
+  emptyTask,
+  replayRecords,
+  resolveApproval,
+} from './chat.js';
 
 const run = (events: WireEvent[]) => events.reduce(applyEvent, emptyTask());
 
@@ -150,5 +159,82 @@ describe('chat reducer', () => {
     v = resolveApproval(v, 'ap1', false);
     expect(v.items.at(-1)).toMatchObject({ status: 'declined' });
     expect(addFinal(v, 'boom', true).items.at(-1)).toMatchObject({ kind: 'final', aborted: true });
+  });
+});
+
+describe('replayRecords', () => {
+  const at = 't';
+  const user = (taskId: string, text: string): ChatRecord => ({ kind: 'user', at, taskId, text });
+  const ev = (taskId: string, event: WireEvent): ChatRecord => ({
+    kind: 'event',
+    at,
+    taskId,
+    event,
+  });
+  const done = (
+    taskId: string,
+    message: string,
+    status: 'done' | 'aborted' = 'done',
+    reason?: string,
+  ): ChatRecord => ({
+    kind: 'finished',
+    at,
+    taskId,
+    status,
+    message,
+    verified: null,
+    steps: 1,
+    changedFiles: [],
+    ...(reason ? { reason } : {}),
+  });
+
+  it('rebuilds the same transcript a live run produces', () => {
+    const events: WireEvent[] = [
+      { type: 'thought', step: 1, text: 'look' },
+      { type: 'tool_call', step: 1, tool: 'list_dir', args: {} },
+      {
+        type: 'tool_result',
+        step: 1,
+        tool: 'list_dir',
+        ok: true,
+        output: 'a',
+        approval: 'not_needed',
+      },
+      { type: 'done', step: 2, final: 'Done', verified: true },
+    ];
+    const live = events.reduce(applyEvent, addUser(emptyTask(), 'hello'));
+    const { view, unfinished } = replayRecords([
+      user('a', 'hello'),
+      ...events.map((e) => ev('a', e)),
+      done('a', 'Done'),
+    ]);
+    expect(view.items.map((i) => i.kind)).toEqual(live.items.map((i) => i.kind));
+    expect(unfinished).toBeUndefined();
+  });
+
+  it('adds a final answer for failures that only arrive in the finished record, marking model errors retryable', () => {
+    const { view } = replayRecords([
+      user('a', 'x'),
+      done('a', 'Cannot reach Ollama', 'aborted', 'model_error'),
+    ]);
+    expect(view.items.at(-1)).toMatchObject({ kind: 'final', aborted: true, retryable: true });
+  });
+
+  it('reports a task that never finished, and a half-finished earlier task', () => {
+    const open = replayRecords([user('a', 'x'), ev('a', { type: 'thought', step: 1, text: 'hm' })]);
+    expect(open.unfinished).toBe('a');
+    const twice = replayRecords([user('a', 'x'), user('b', 'y'), done('b', 'ok')]);
+    expect(twice.unfinished).toBeUndefined();
+    expect(twice.view.items.map((i) => i.kind)).toEqual(['user', 'info', 'user', 'final']);
+  });
+
+  it('never leaves live typing or a working indicator behind', () => {
+    const { view } = replayRecords([
+      user('a', 'x'),
+      ev('a', { type: 'phase', role: 'coder', model: 'm', shared: false }),
+      ev('a', { type: 'token', step: 1, kind: 'content', text: 'abc' }),
+    ]);
+    expect(view.live).toBe('');
+    expect(view.working).toBeUndefined();
   });
 });

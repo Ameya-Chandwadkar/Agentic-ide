@@ -451,9 +451,29 @@ function classifySegment(
   const flags = args.filter((a) => a.startsWith('-'));
   const hasFlag = (...fs: string[]) => flags.some((f) => fs.includes(f.toLowerCase()));
 
-  if (opts.allowCommands && matchesAllowlist(tokens, opts.allowCommands)) {
+  const verdict = classifyNamed(name, args, flags, hasFlag, seg, opts, outsideWorkspace);
+  // An allowlist only relaxes "runs project scripts / unknown command". It never lifts a command
+  // that is dangerous or blocked, so a bad entry (or a hostile project config) cannot switch off
+  // the approval prompt for `sudo`, `curl | sh` or `rm -rf`.
+  if (
+    verdict.risk === 'mutating' &&
+    opts.allowCommands &&
+    matchesAllowlist(tokens, opts.allowCommands)
+  ) {
     return { risk: 'read_only', reason: 'allowlisted' };
   }
+  return verdict;
+}
+
+function classifyNamed(
+  name: string,
+  args: string[],
+  flags: string[],
+  hasFlag: (...fs: string[]) => boolean,
+  seg: ShellSegment,
+  opts: ClassifyOptions,
+  outsideWorkspace: (target: string) => boolean,
+): Verdict {
   if (PRIVILEGE.has(name)) {
     // Classify the elevated command too, so `sudo rm -rf /` is still blocked.
     let inner = args;

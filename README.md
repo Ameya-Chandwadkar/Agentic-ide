@@ -6,7 +6,7 @@ llama.cpp server / LM Studio). No cloud APIs, no telemetry, no remote model depe
 > Status: the agent, the model router, the Insight explainer, the sidecar server and the IDE UI
 > are built and tested. The agent passes its own offline harness; the **real-model eval needs a 7B+
 > model and has not been run yet** (see `docs/eval.md`). Hardening and packaging are in progress.
-> Decisions and trade-offs are in `docs/decisions.md`; the hands-on test script is `docs/manual-test.md`.
+> Per-project settings are described in `docs/config.md`. Decisions and trade-offs are in `docs/decisions.md`; the hands-on test script is `docs/manual-test.md`.
 
 ## Try it
 

@@ -1,11 +1,12 @@
 import { PROTOCOL_VERSION } from '@localpilot/protocol';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FakeSocket } from '../testing/fake-socket.js';
 import { useApp } from '../state/store.js';
 import { AgentPanel } from './AgentPanel.js';
 import { ChangesPanel } from './ChangesPanel.js';
 import { ErrorBoundary } from './ErrorBoundary.js';
+import { DebugPanel } from './DebugPanel.js';
 import { InsightPanel } from './InsightPanel.js';
 
 const settings = {
@@ -186,5 +187,94 @@ describe('AgentPanel', () => {
     expect(s.sent.some((m) => m.type === 'run_task')).toBe(false);
     fireEvent.keyDown(box, { key: 'Enter' });
     expect(s.sent.find((m) => m.type === 'run_task')).toMatchObject({ task: 'fix it' });
+  });
+});
+
+describe('chat history and retry', () => {
+  it('lists saved chats, switches between them and offers Try again after a model error', async () => {
+    const s = await connected();
+    s.receive({
+      type: 'chats',
+      current: 'c2',
+      chats: [
+        { id: 'c2', title: 'add tests', updatedAt: '2026-01-02T00:00:00Z', tasks: 1 },
+        { id: 'c1', title: 'fix add', updatedAt: '2026-01-01T00:00:00Z', tasks: 2 },
+      ],
+    });
+    render(<AgentPanel onOpenSettings={() => undefined} />);
+    const select = screen.getByLabelText('Chat history') as HTMLSelectElement;
+    expect(select.value).toBe('c2');
+    fireEvent.change(select, { target: { value: 'c1' } });
+    expect(s.sent.find((m) => m.type === 'chat_open')).toMatchObject({ chatId: 'c1' });
+    fireEvent.click(screen.getByLabelText('Delete this chat'));
+    expect(s.sent.find((m) => m.type === 'chat_delete')).toMatchObject({ chatId: 'c2' });
+
+    useApp.getState().runTask('fix it');
+    const id = s.sent.find((m) => m.type === 'run_task')?.taskId as string;
+    s.receive({
+      type: 'task_finished',
+      taskId: id,
+      status: 'aborted',
+      reason: 'model_error',
+      message: 'Cannot reach Ollama',
+      changedFiles: [],
+      verified: null,
+      steps: 0,
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    fireEvent.click(screen.getByText('↻ Try again'));
+    expect(s.sent.filter((m) => m.type === 'run_task')).toHaveLength(2);
+  });
+});
+
+describe('DebugPanel', () => {
+  it('shows raw prompts and replies, expandable, and filters by kind', async () => {
+    const s = await connected();
+    s.receive({
+      type: 'log_entry',
+      entry: {
+        at: '2026-01-01T10:00:00Z',
+        kind: 'prompt',
+        taskId: 't',
+        data: {
+          step: 1,
+          model: 'm:7b',
+          messages: [
+            { role: 'system', content: 'You are an agent' },
+            { role: 'user', content: 'fix add' },
+          ],
+        },
+      },
+    });
+    s.receive({
+      type: 'log_entry',
+      entry: {
+        at: '2026-01-01T10:00:01Z',
+        kind: 'response',
+        taskId: 't',
+        data: { step: 1, ok: false, attempts: 3, rawReply: 'not json', error: 'bad envelope' },
+      },
+    });
+    s.receive({
+      type: 'log_entry',
+      entry: {
+        at: '2026-01-01T10:00:02Z',
+        kind: 'repair',
+        taskId: 't',
+        data: { step: 1, kind: 'reprompt', error: 'bad envelope' },
+      },
+    });
+    render(<DebugPanel />);
+    expect(screen.getByText(/step 1 · m:7b · 2 messages/)).toBeTruthy();
+    expect(screen.getByText(/INVALID/)).toBeTruthy();
+    expect(document.body.textContent).toContain('── system ──');
+    expect(document.body.textContent).toContain('not json');
+    fireEvent.change(screen.getByLabelText('Entry type'), { target: { value: 'repair' } });
+    expect(screen.queryByText(/2 messages/)).toBeNull();
+    expect(screen.getAllByText(/reprompt/).length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole('tab', { name: 'Traffic' }));
+    expect(screen.getAllByText(/←/).length).toBeGreaterThan(0);
   });
 });

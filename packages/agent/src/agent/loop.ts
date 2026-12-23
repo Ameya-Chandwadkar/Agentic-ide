@@ -11,6 +11,7 @@ import {
 import { type ToolConfig, resolveToolConfig } from '../config.js';
 import { buildRepoMap } from '../context/repo-map.js';
 import { OBSERVATION_PREFIX, compactMessages, messagesTokens } from '../context/context.js';
+import type { SessionLog } from '../session/session-log.js';
 import { DEFAULT_POLICY_MODE, type PolicyMode } from '../policy/policy.js';
 import {
   type ApprovalRequest,
@@ -99,6 +100,10 @@ export interface AgentOptions {
   roleInstructions?: string;
   signal?: AbortSignal;
   onEvent?: (event: AgentEvent) => void;
+  /** Receives the raw prompts and replies of every model call (for the debug panel and log files). */
+  log?: SessionLog;
+  /** Waits between retries when the model server is unreachable. Default 1 s, 3 s, 8 s. */
+  retryDelaysMs?: readonly number[];
 }
 
 export interface AgentRunResult {
@@ -114,6 +119,28 @@ export interface AgentRunResult {
   model: string;
   repairs: number;
   toolCalls: number;
+}
+
+const RETRY_DELAYS_MS = [1000, 3000, 8000] as const;
+
+/** Server down, restarting or briefly overloaded; a model that is still loading shows up as one of these too. */
+function isRetryable(err: unknown): boolean {
+  if (!isLlmError(err)) return false;
+  if (err.code === 'connection' || err.code === 'timeout') return true;
+  return err.code === 'http' && (err.status === undefined || err.status >= 500);
+}
+
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal?.aborted) return resolve();
+    const done = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal?.addEventListener('abort', done, { once: true });
+  });
 }
 
 function stableStringify(value: unknown): string {
@@ -244,6 +271,45 @@ export async function runAgent(opts: AgentOptions): Promise<AgentRunResult> {
     return failure;
   };
 
+  /** One model turn. Connection failures and server errors are retried a few times with a pause. */
+  const callModelWithRetry = async (atStep: number) => {
+    const delays = opts.retryDelaysMs ?? RETRY_DELAYS_MS;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await runToolCallTurn({
+          client: opts.client,
+          model: opts.model,
+          strategy,
+          messages,
+          options: {
+            numCtx,
+            ...(opts.temperature === undefined ? {} : { temperature: opts.temperature }),
+          },
+          ...(opts.keepAlive === undefined ? {} : { keepAlive: opts.keepAlive }),
+          ...(opts.signal ? { signal: opts.signal } : {}),
+          onDelta: (delta) => emit({ type: 'model_delta', step: atStep, delta }),
+          onRepair: (repair) => {
+            repairs++;
+            opts.log?.append('repair', { step: atStep, ...repair });
+            emit({ type: 'repair', step: atStep, repair });
+          },
+        });
+      } catch (err) {
+        const wait = delays[attempt];
+        if (wait === undefined || !isRetryable(err) || opts.signal?.aborted) throw err;
+        const why = isLlmError(err, 'connection')
+          ? 'The model server is not reachable'
+          : 'The model server returned an error';
+        emit({
+          type: 'warning',
+          step: atStep,
+          message: `${why}. Retrying in ${Math.round(wait / 1000)} s (${attempt + 1}/${delays.length})…`,
+        });
+        await sleep(wait, opts.signal);
+      }
+    }
+  };
+
   while (step < maxSteps) {
     if (opts.signal?.aborted) return finish('aborted', 'Stopped by the user.', 'stopped');
     step++;
@@ -265,30 +331,23 @@ export async function runAgent(opts: AgentOptions): Promise<AgentRunResult> {
 
     let turn;
     try {
-      turn = await runToolCallTurn({
-        client: opts.client,
-        model: opts.model,
-        strategy,
-        messages,
-        options: {
-          numCtx,
-          ...(opts.temperature === undefined ? {} : { temperature: opts.temperature }),
-        },
-        ...(opts.keepAlive === undefined ? {} : { keepAlive: opts.keepAlive }),
-        ...(opts.signal ? { signal: opts.signal } : {}),
-        onDelta: (delta) => emit({ type: 'model_delta', step, delta }),
-        onRepair: (repair) => {
-          repairs++;
-          emit({ type: 'repair', step, repair });
-        },
-      });
+      opts.log?.append('prompt', { step, model: opts.model, messages });
+      turn = await callModelWithRetry(step);
     } catch (err) {
       if (isLlmError(err, 'aborted') || opts.signal?.aborted) {
         return finish('aborted', 'Stopped by the user.', 'stopped');
       }
       const message = err instanceof Error ? err.message : String(err);
+      opts.log?.append('model_error', { step, message });
       return finish('aborted', `Model error: ${message}`, 'model_error');
     }
+    opts.log?.append('response', {
+      step,
+      ok: turn.ok,
+      attempts: turn.attempts,
+      rawReply: turn.rawReply,
+      ...(turn.ok ? {} : { error: turn.error }),
+    });
 
     if (!turn.ok) {
       invalidInARow++;

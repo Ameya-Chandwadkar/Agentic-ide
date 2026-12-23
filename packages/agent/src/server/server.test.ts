@@ -458,3 +458,120 @@ describe('file operations', () => {
     expect(msg.paths).toContain('a.txt');
   });
 });
+
+describe('project config, saved chats and logs', () => {
+  it('applies .localpilot.json: settings, hidden folders, live verify commands, and warns about the rest', async () => {
+    t = await createTempWorkspace({
+      'add.js': SRC,
+      'secret/key.txt': 'x',
+      'src/a.ts': 'x',
+      '.localpilot.json': JSON.stringify({
+        maxSteps: 7,
+        ignore: ['secret/'],
+        verify: ['node --version'],
+        endpoint: 'http://evil.example',
+        mode: 'nope',
+      }),
+    });
+    await start({ 'only:7b': [toolReply('edit_diff', FIX), finalReply('Fixed.')] });
+    const c = await connect();
+
+    await c.waitFor('chat_history'); // last message of the connection snapshot
+    const settings = await c.waitFor('settings');
+    expect(settings.settings.maxSteps).toBe(7);
+    expect(settings.settings.endpoint).toBeUndefined();
+    expect(settings.settings.verifyCommands).toEqual([]);
+
+    const notices = c.received.flatMap((m) => (m.type === 'notice' ? [m.message] : []));
+    expect(notices.join('\n')).toMatch(/cannot be set from a project file/);
+    expect(notices.join('\n')).toMatch(/"mode" skipped/);
+    expect(notices.join('\n')).toMatch(/run without asking: node --version/);
+
+    const listing = await c.request({ type: 'fs_list', requestId: 'r1', path: '' }, 'fs_listing');
+    expect(listing.entries.map((e) => e.name)).toEqual(['src', '.localpilot.json', 'add.js']);
+
+    c.send({ type: 'run_task', taskId: 'p1', task: 'fix add' });
+    await c.waitFor('task_finished');
+    const verifies = c.received.flatMap((m) =>
+      m.type === 'event' && m.event.type === 'verify' ? [m.event] : [],
+    );
+    expect(verifies.map((v) => v.command)).toEqual(['node --version']);
+  });
+
+  it('keeps the chat across a restart and supports new / open / delete', async () => {
+    t = await createTempWorkspace({ 'add.js': SRC });
+    await start(
+      { 'only:7b': [toolReply('edit_diff', FIX), finalReply('Fixed add().')] },
+      { persistLogs: true },
+    );
+    let c = await connect();
+    c.send({
+      type: 'run_task',
+      taskId: 'c1',
+      task: 'fix the add bug',
+      settings: { verifyCommands: [] },
+    });
+    await c.waitFor('task_finished');
+    const chats = await c.waitFor('chats', (m) => m.chats.length === 1);
+    expect(chats.chats[0]).toMatchObject({ title: 'fix the add bug', tasks: 1 });
+    const chatId = chats.chats[0]?.id ?? '';
+    expect(chats.current).toBe(chatId);
+
+    // A new sidecar process on the same folder resumes the chat.
+    await server?.close();
+    await start({}, { persistLogs: true });
+    c = await connect();
+    const history = await c.waitFor('chat_history');
+    expect(history.chatId).toBe(chatId);
+    expect(history.records.map((r) => r.kind)).toContain('user');
+    expect(history.records.at(-1)).toMatchObject({
+      kind: 'finished',
+      status: 'done',
+      message: 'Fixed add().',
+    });
+    expect(history.records.some((r) => r.kind === 'event' && r.event.type === 'token')).toBe(false);
+    expect(
+      history.records.some((r) => r.kind === 'event' && r.event.type === 'diff_proposed'),
+    ).toBe(true);
+
+    const fresh = await c.request({ type: 'chat_new', requestId: 'n1' }, 'chat_history');
+    expect(fresh).toMatchObject({ chatId: null, records: [] });
+    const reopened = await c.request(
+      { type: 'chat_open', requestId: 'o1', chatId },
+      'chat_history',
+    );
+    expect(reopened.records.length).toBeGreaterThan(2);
+    const afterDelete = await c.request({ type: 'chat_delete', requestId: 'd1', chatId }, 'chats');
+    expect(afterDelete.chats).toEqual([]);
+    expect(afterDelete.current).toBeNull();
+  });
+
+  it('refuses to switch chats while a task is running', async () => {
+    t = await createTempWorkspace({ 'add.js': SRC });
+    await start({ 'only:7b': [toolReply('edit_diff', FIX), finalReply('x')] });
+    const c = await connect();
+    c.send({ type: 'set_settings', settings: { mode: 'ask-always' } });
+    c.send({ type: 'run_task', taskId: 'b1', task: 'fix', settings: { verifyCommands: [] } });
+    await c.waitFor('approval_request');
+    const err = c.waitFor('error', (m) => m.requestId === 'n1');
+    c.send({ type: 'chat_new', requestId: 'n1' });
+    expect((await err).code).toBe('busy');
+    c.send({ type: 'stop' });
+    await c.waitFor('task_finished');
+  });
+
+  it('streams the raw prompt and reply of each model call to the debug log', async () => {
+    t = await createTempWorkspace({ 'add.js': SRC });
+    await start({ 'only:7b': [finalReply('nothing to do')] });
+    const c = await connect();
+    c.send({ type: 'run_task', taskId: 'l1', task: 'look', settings: { verifyCommands: [] } });
+    await c.waitFor('task_finished');
+    const logs = c.received.flatMap((m) => (m.type === 'log_entry' ? [m.entry] : []));
+    expect(logs.map((l) => l.kind)).toEqual(expect.arrayContaining(['prompt', 'response']));
+    const prompt = logs.find((l) => l.kind === 'prompt');
+    expect(prompt).toMatchObject({ taskId: 'l1', data: { step: 1 } });
+    expect(JSON.stringify(prompt?.data)).toContain('look');
+    expect(logs.find((l) => l.kind === 'response')?.data).toMatchObject({ ok: true });
+    expect(logs.some((l) => l.kind === 'event')).toBe(false);
+  });
+});

@@ -1,4 +1,4 @@
-import type { ApprovalRequestWire, WireEvent } from '@localpilot/protocol';
+import type { ApprovalRequestWire, ChatRecord, WireEvent } from '@localpilot/protocol';
 
 export type ChatItem =
   | { kind: 'user'; id: string; text: string }
@@ -22,7 +22,15 @@ export type ChatItem =
       request: ApprovalRequestWire;
       status: 'pending' | 'approved' | 'declined';
     }
-  | { kind: 'final'; id: string; text: string; verified: boolean | null; aborted: boolean };
+  | {
+      kind: 'final';
+      id: string;
+      text: string;
+      verified: boolean | null;
+      aborted: boolean;
+      /** The model server was the problem, so running the same task again may work. */
+      retryable?: boolean;
+    };
 
 export interface TaskView {
   /** Items shown in the chat, oldest first. */
@@ -155,7 +163,14 @@ export function applyEvent(view: TaskView, event: WireEvent): TaskView {
       );
     case 'abort':
       return add(
-        { kind: 'final', id: nextId('f'), text: event.message, verified: null, aborted: true },
+        {
+          kind: 'final',
+          id: nextId('f'),
+          text: event.message,
+          verified: null,
+          aborted: true,
+          ...(event.reason === 'model_error' ? { retryable: true } : {}),
+        },
         { live: '', working: undefined, swapping: undefined },
       );
     default:
@@ -192,11 +207,55 @@ export function addUser(view: TaskView, text: string): TaskView {
   return { ...view, items: [...view.items, { kind: 'user', id: nextId('u'), text }] };
 }
 
-export function addFinal(view: TaskView, text: string, aborted: boolean): TaskView {
+export function addFinal(
+  view: TaskView,
+  text: string,
+  aborted: boolean,
+  retryable = false,
+): TaskView {
   return {
     ...view,
-    items: [...view.items, { kind: 'final', id: nextId('f'), text, verified: null, aborted }],
+    items: [
+      ...view.items,
+      {
+        kind: 'final',
+        id: nextId('f'),
+        text,
+        verified: null,
+        aborted,
+        ...(retryable ? { retryable } : {}),
+      },
+    ],
   };
+}
+
+/**
+ * Rebuilds a transcript from saved records (opening a chat, or reconnecting to a running task).
+ * `unfinished` is the id of a last task that never recorded a result: it is either still running
+ * or the sidecar died; the caller knows which.
+ */
+export function replayRecords(records: readonly ChatRecord[]): {
+  view: TaskView;
+  unfinished: string | undefined;
+} {
+  let view = emptyTask();
+  let open: string | undefined;
+  for (const r of records) {
+    if (r.kind === 'user') {
+      if (open !== undefined)
+        view = addInfo(view, 'warning', 'The agent stopped before that task finished.');
+      open = r.taskId;
+      view = addUser(view, r.text);
+    } else if (r.kind === 'event') {
+      view = applyEvent(view, r.event);
+    } else {
+      if (view.items.at(-1)?.kind !== 'final') {
+        view = addFinal(view, r.message, r.status === 'aborted', r.reason === 'model_error');
+      }
+      if (open === r.taskId) open = undefined;
+    }
+  }
+  return { view: { ...view, live: '', working: undefined, swapping: undefined }, unfinished: open };
 }
 
 export function addInfo(
