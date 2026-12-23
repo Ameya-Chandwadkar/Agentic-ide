@@ -20,3 +20,4 @@ export function isCompatibleHello(msg: HelloMessage): boolean {
 
 export * from './handoff.js';
 export * from './insight.js';
+export * from './messages.js';

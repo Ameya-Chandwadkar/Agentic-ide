@@ -29,7 +29,7 @@ export interface PipelineOptions {
   router: ModelRouter;
   workspace: Workspace;
   task: string;
-  mode?: PolicyMode;
+  mode?: PolicyMode | (() => PolicyMode);
   approve?: Approver;
   maxSteps?: number;
   verifyCommands?: readonly string[];

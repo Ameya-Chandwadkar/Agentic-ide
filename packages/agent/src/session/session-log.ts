@@ -1,4 +1,4 @@
-import { appendFile, mkdir } from 'node:fs/promises';
+import { appendFile, mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 export interface SessionLogEntry {
@@ -56,4 +56,15 @@ export class FileSessionLog implements SessionLog {
 export function newSessionId(now: Date = new Date()): string {
   const stamp = now.toISOString().replace(/[-:]/g, '').replace(/\..*$/, '').replace('T', '-');
   return `${stamp}-${Math.random().toString(36).slice(2, 6)}`;
+}
+
+/**
+ * Creates `<workspace>/.localpilot/` with a catch-all `.gitignore`, so session logs and other local
+ * state never show up in the user's `git status`. Returns the sessions directory.
+ */
+export async function ensureLocalpilotDir(workspaceRoot: string): Promise<string> {
+  const dir = path.join(workspaceRoot, '.localpilot');
+  await mkdir(path.join(dir, 'sessions'), { recursive: true });
+  await writeFile(path.join(dir, '.gitignore'), '*\n', { flag: 'wx' }).catch(() => undefined);
+  return path.join(dir, 'sessions');
 }

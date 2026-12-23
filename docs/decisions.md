@@ -176,3 +176,24 @@ Choices not dictated by the master prompt, with the reason for each. Newest last
     (invalid JSON, timeout, no model, low memory) degrades to a deterministic note built from the
     diff, flagged `source: "fallback"`. Pure reads are skipped unless `verbose`. It pauses itself
     with a notice below 300 MB free RAM and generates with half the logical cores.
+
+## Phase 4
+
+45. **Transport:** one WebSocket server per workspace (`localpilot-agent serve`), bound to
+    `127.0.0.1` only. The UI must come from an allowed origin (Tauri webview or a local dev server;
+    any other web page is refused with 403) and send `hello` with a shared token within 5 s. The
+    token is passed to the sidecar through the `LOCALPILOT_TOKEN` environment variable, never as a
+    command-line argument, and the sidecar announces `LOCALPILOT_READY {port,token,...}` on stdout.
+    It exits when its stdin closes, so it cannot outlive the shell that started it.
+46. **One shared session, many windows.** Settings, the review list and the running task live in
+    one `AgentSession`; every connected UI receives the same events. A second `run_task` while one
+    is running is refused with `busy`.
+47. **Policy mode is read per tool call**, so switching it in the UI applies mid-task. Model and
+    context changes apply from the next task.
+48. **User saves bypass the agent's change set** (they are the user's own edits) but are conflict
+    checked: `fs_write` carries the mtime the editor saw and is refused if the file changed since.
+    Saves keep the file's BOM and line endings; the editor always sees LF.
+49. **File operations are confined to the workspace** with the same symlink-aware resolver the
+    agent tools use. The IDE refuses to delete the workspace root or `.git`.
+50. **Session logs go to `.localpilot/sessions/`**, which gets a catch-all `.gitignore` the first time
+    so they never show up in the user's `git status`.

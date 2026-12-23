@@ -16,8 +16,9 @@ import {
 } from '@localpilot/llm';
 import { type AgentEvent } from './agent/loop.js';
 import { type PipelineEvent, runPipeline } from './agent/pipeline.js';
+import { readyLine, startServer } from './server/server.js';
 import { Explainer } from './insight/explainer.js';
-import { FileSessionLog, newSessionId } from './session/session-log.js';
+import { FileSessionLog, ensureLocalpilotDir, newSessionId } from './session/session-log.js';
 import { type PolicyMode } from './policy/policy.js';
 import type { ApprovalRequest } from './tools/executor.js';
 import { Workspace } from './workspace/workspace.js';
@@ -26,6 +27,7 @@ const HELP = `localpilot-agent: a coding agent that runs only on local models.
 
 Usage:
   localpilot-agent run <task...> [options]
+  localpilot-agent serve [-w dir] [--port n]   IDE sidecar (WebSocket on 127.0.0.1; token via LOCALPILOT_TOKEN)
 
 Options:
   -w, --workspace <dir>   Project folder (default: current directory)
@@ -147,6 +149,42 @@ function printEvent(e: PipelineEvent | AgentEvent): void {
   }
 }
 
+/** `serve`: the IDE sidecar. Prints one READY line on stdout, then runs until stdin closes or a signal arrives. */
+async function serve(values: {
+  workspace?: string;
+  port?: string;
+  backend?: string;
+  endpoint?: string;
+  model?: string;
+}): Promise<number> {
+  const workspace = await Workspace.open(values.workspace ?? process.cwd());
+  const port = values.port === undefined ? 0 : intArg(values.port, 0, '--port');
+  const token = process.env.LOCALPILOT_TOKEN;
+  const backend = oneOf(values.backend ?? 'ollama', ['ollama', 'openai'] as const, '--backend');
+  const server = await startServer({
+    workspace,
+    port,
+    ...(token ? { token } : {}),
+    initialSettings: {
+      backend,
+      ...(values.endpoint ? { endpoint: values.endpoint } : {}),
+      ...(values.model ? { model: values.model } : {}),
+    },
+  });
+  process.stdout.write(`${readyLine(server, workspace.root)}\n`);
+  await new Promise<void>((resolve) => {
+    const stop = () => resolve();
+    process.once('SIGINT', stop);
+    process.once('SIGTERM', stop);
+    // The Tauri shell owns our stdin: when it exits the pipe closes and we must not linger.
+    process.stdin.on('end', stop);
+    process.stdin.on('close', stop);
+    process.stdin.resume();
+  });
+  await server.close();
+  return 0;
+}
+
 export async function main(argv: readonly string[]): Promise<number> {
   let parsed;
   try {
@@ -157,6 +195,7 @@ export async function main(argv: readonly string[]): Promise<number> {
         workspace: { type: 'string', short: 'w' },
         model: { type: 'string', short: 'm' },
         models: { type: 'string' },
+        port: { type: 'string' },
         'budget-gb': { type: 'string' },
         insight: { type: 'boolean' },
         'no-session-log': { type: 'boolean' },
@@ -183,8 +222,9 @@ export async function main(argv: readonly string[]): Promise<number> {
     return values.help === true ? 0 : 2;
   }
   const [command, ...rest] = positionals;
+  if (command === 'serve') return serve(values);
   if (command !== 'run' || rest.length === 0) {
-    process.stderr.write(`Usage: localpilot-agent run <task...>\n`);
+    process.stderr.write(`Usage: localpilot-agent run <task...> | serve\n`);
     return 2;
   }
 
@@ -247,7 +287,7 @@ export async function main(argv: readonly string[]): Promise<number> {
     const log =
       values['no-session-log'] === true
         ? undefined
-        : new FileSessionLog(path.join(workspace.root, '.localpilot', 'sessions'), sessionId);
+        : new FileSessionLog(await ensureLocalpilotDir(workspace.root), sessionId);
 
     const explainer =
       values.insight === true

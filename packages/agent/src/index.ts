@@ -50,3 +50,7 @@ export * from './agent/handoff.js';
 export * from './agent/pipeline.js';
 export * from './session/session-log.js';
 export * from './insight/explainer.js';
+export * from './server/server.js';
+export * from './server/session.js';
+export * from './server/fs-service.js';
+export * from './server/wire.js';

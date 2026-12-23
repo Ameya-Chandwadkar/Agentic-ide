@@ -74,7 +74,8 @@ export interface AgentOptions {
   model: string;
   workspace: Workspace;
   task: string;
-  mode?: PolicyMode;
+  /** A getter lets the UI switch modes while a task runs. */
+  mode?: PolicyMode | (() => PolicyMode);
   /** Asked for risky actions. Default: decline everything (safe for headless runs). */
   approve?: Approver;
   maxSteps?: number;
@@ -141,7 +142,8 @@ export async function runAgent(opts: AgentOptions): Promise<AgentRunResult> {
   const emit = (e: AgentEvent) => opts.onEvent?.(e);
   const maxSteps = opts.maxSteps ?? DEFAULT_MAX_STEPS;
   const numCtx = opts.numCtx ?? DEFAULT_NUM_CTX;
-  const mode = opts.mode ?? DEFAULT_POLICY_MODE;
+  const getMode = (): PolicyMode =>
+    typeof opts.mode === 'function' ? opts.mode() : (opts.mode ?? DEFAULT_POLICY_MODE);
   const changes = opts.changes ?? new ChangeSet();
   const verifyCommands = [...(opts.verifyCommands ?? (await detectVerifyCommands(opts.workspace)))];
   const baseConfig = resolveToolConfig(opts.config ?? {});
@@ -168,7 +170,7 @@ export async function runAgent(opts: AgentOptions): Promise<AgentRunResult> {
     context: { workspace: opts.workspace, config },
     changes,
     approve,
-    mode: () => mode,
+    mode: getMode,
   });
 
   const finish = (
@@ -381,7 +383,7 @@ export async function runAgent(opts: AgentOptions): Promise<AgentRunResult> {
         relPath,
         diff: unifiedDiff(relPath, before, after),
         isNewFile: before === null,
-        awaitingReview: mode === 'ask-destructive',
+        awaitingReview: getMode() === 'ask-destructive',
         lineRanges:
           before !== null && after !== null ? changedRanges(relPath, before, after).ranges : [],
       });
