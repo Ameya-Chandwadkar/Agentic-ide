@@ -46,3 +46,7 @@ export * from './context/repo-map.js';
 export * from './agent/loop.js';
 export { detectVerifyCommands } from './agent/verify.js';
 export { buildSystemPrompt, type PromptInput } from './agent/prompt.js';
+export * from './agent/handoff.js';
+export * from './agent/pipeline.js';
+export * from './session/session-log.js';
+export * from './insight/explainer.js';

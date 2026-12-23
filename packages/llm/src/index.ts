@@ -50,3 +50,19 @@ export {
   type ToolCallTurnOptions,
   type ToolCallTurnResult,
 } from './tool-call/run-turn.js';
+export {
+  planSwap,
+  LARGE_MODEL_BYTES,
+  type SwapPlan,
+  type SwapPlanInput,
+} from './router/swap-plan.js';
+export {
+  ModelRouter,
+  MODEL_ROLES,
+  type ModelRole,
+  type ModelLease,
+  type ModelRouterOptions,
+  type RoleConfig,
+  type RoleMap,
+  type RouterEvent,
+} from './router/model-router.js';

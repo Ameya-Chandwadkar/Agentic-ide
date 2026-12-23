@@ -27,6 +27,14 @@ describe('cli', () => {
     vi.restoreAllMocks();
   });
 
+  it('rejects a malformed --models list with exit code 2', async () => {
+    const { err } = capture();
+    expect(await main(['run', 'task', '--models', 'wizard=foo'])).toBe(2);
+    expect(await main(['run', 'task', '--models', 'planner'])).toBe(2);
+    expect(err.join('')).toMatch(/--models expects role=model pairs/);
+    vi.restoreAllMocks();
+  });
+
   it('exits 1 with a helpful message when no model server is reachable', async () => {
     const { err } = capture();
     const code = await main(['run', 'task', '--endpoint', 'http://127.0.0.1:9', '-w', '.']);

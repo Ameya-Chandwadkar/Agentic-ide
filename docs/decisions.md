@@ -144,3 +144,35 @@ Choices not dictated by the master prompt, with the reason for each. Newest last
     are byte-identical, and the task-specific check holds (e.g. CRLF preserved). `pnpm eval` runs them
     against real Ollama; results are recorded in `docs/eval.md`. The harness itself is tested offline
     with a scripted model.
+
+## Phase 3A / 3B
+
+39. **Router lives in `packages/llm`** and talks to Ollama through `ModelControl` (`/api/ps`,
+    `/api/generate` with `keep_alive: 0` to unload and an empty prompt with `keep_alive` to load).
+    Servers without it (llama.cpp, LM Studio) skip swapping: the router just returns the model name.
+    Swaps are serialised, wait until `/api/ps` shows the expected state, and run only at phase
+    boundaries. `planSwap` is a pure function: least-recently-used idle models go first, models
+    held by a lease are never evicted, and at most one model above 4 GB is resident.
+40. **Fallback order** for a role: configured model, its `fallbacks`, then any smaller installed chat
+    model (largest first). A model that fails to load, or whose run dies with an out-of-memory style
+    error, is remembered as broken and the phase is retried once on the next candidate. Every
+    fallback is an event (`model_fallback`) so the UI can warn.
+41. **The explainer shares instead of evicting.** If its small model does not fit next to a busy large
+    model, it runs on the busy model (`model_shared`) rather than swapping the coder out.
+42. **Role phases:** planner (read-only tools, at most 8 steps) -> coder (full tools) -> reviewer
+    (read-only, at most 6 steps, sees the diff) -> coder again once if the reviewer answers `ISSUES:`.
+    When all roles resolve to the same model the pipeline is a plain single-agent run: no handoff
+    and no extra phases, which is the right default for small machines. The planner and reviewer
+    can be switched off (`usePlanner` / `useReviewer`).
+43. **Handoff packets are built deterministically** from the event stream (files read, changed line
+    ranges, verification result, recent errors, symbols of changed files) and rendered to at most
+    1500 estimated tokens by trimming the least important sections first. The outgoing model does
+    not write free text yet (`HandoffNotes` exists in the protocol for it); the incoming model gets
+    only the rendered packet plus excerpts of the changed ranges, never the previous chat. Every
+    packet is appended to the session log (`.localpilot/sessions/<id>.jsonl`).
+44. **Explainer** (`Insight`): `push()` is synchronous and cannot throw. Work is coalesced per
+    file, capped at the newest 3 items, rate-limited to one model call per 3 s after an 800 ms
+    debounce, aborted when newer work arrives, and cut off after 25 s. Anything that fails
+    (invalid JSON, timeout, no model, low memory) degrades to a deterministic note built from the
+    diff, flagged `source: "fallback"`. Pure reads are skipped unless `verbose`. It pauses itself
+    with a notice below 300 MB free RAM and generates with half the logical cores.

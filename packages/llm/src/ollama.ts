@@ -20,8 +20,10 @@ import {
   type ClientOptions,
   DEFAULT_TEMPERATURE,
   type LlmClient,
+  type ModelControl,
   type ModelDetails,
   type ModelInfo,
+  type RunningModel,
 } from './types.js';
 
 /** Default Ollama endpoint. The only host LocalPilot talks to unless the user reconfigures it. */
@@ -41,6 +43,19 @@ const TagsResponse = z.object({
         .optional(),
     }),
   ),
+});
+
+const PsResponse = z.object({
+  models: z
+    .array(
+      z.object({
+        name: z.string(),
+        size: z.number().optional(),
+        size_vram: z.number().optional(),
+        expires_at: z.string().optional(),
+      }),
+    )
+    .default([]),
 });
 
 const ShowResponse = z.object({
@@ -72,7 +87,7 @@ const ChatChunk = z.object({
 });
 
 /** Client for Ollama's native API (`/api/tags`, `/api/show`, `/api/chat` NDJSON streaming). */
-export class OllamaClient implements LlmClient {
+export class OllamaClient implements LlmClient, ModelControl {
   readonly kind = 'ollama' as const;
   readonly baseUrl: string;
   private readonly ctx: HttpContext;
@@ -115,6 +130,38 @@ export class OllamaClient implements LlmClient {
       contextLength: findContextLength(body.model_info),
       capabilities: body.capabilities ?? ['completion'],
     };
+  }
+
+  async ps(signal?: AbortSignal): Promise<RunningModel[]> {
+    const res = await httpRequest(this.ctx, '/api/ps', { method: 'GET', signal, timeout: true });
+    const body = parseBody(PsResponse, await readJson(res, this.ctx, signal), '/api/ps');
+    return body.models.map((m) => ({
+      name: m.name,
+      sizeBytes: m.size ?? 0,
+      sizeVramBytes: m.size_vram ?? 0,
+      expiresAt: m.expires_at,
+    }));
+  }
+
+  async unload(model: string, signal?: AbortSignal): Promise<void> {
+    const res = await httpRequest(this.ctx, '/api/generate', {
+      method: 'POST',
+      body: { model, prompt: '', keep_alive: 0, stream: false },
+      signal,
+      timeout: true,
+    });
+    await res.arrayBuffer();
+  }
+
+  async preload(model: string, keepAlive: string | number, signal?: AbortSignal): Promise<void> {
+    // No timeout: reading a multi-GB model from a slow disk can take minutes. Callers abort.
+    const res = await httpRequest(this.ctx, '/api/generate', {
+      method: 'POST',
+      body: { model, prompt: '', keep_alive: keepAlive, stream: false },
+      signal,
+      timeout: false,
+    });
+    await res.arrayBuffer();
   }
 
   async *chat(request: ChatRequest): AsyncGenerator<ChatDelta> {

@@ -112,3 +112,34 @@ export interface ClientOptions {
   /** Injectable fetch, for tests and network auditing. */
   fetch?: typeof fetch;
 }
+
+/** A model currently resident in the server's memory (Ollama `/api/ps`). */
+export interface RunningModel {
+  name: string;
+  /** Total memory the loaded model occupies (weights + KV cache). */
+  sizeBytes: number;
+  /** Part of it held in GPU memory (0 on CPU-only machines). */
+  sizeVramBytes: number;
+  /** When the server will unload it, if known. */
+  expiresAt?: string;
+}
+
+/** Memory control exposed by servers that can load and unload models on demand (Ollama). */
+export interface ModelControl {
+  /** Models currently loaded, with their sizes. */
+  ps(signal?: AbortSignal): Promise<RunningModel[]>;
+  /** Unloads a model immediately (`keep_alive: 0`). */
+  unload(model: string, signal?: AbortSignal): Promise<void>;
+  /** Loads a model into memory with an empty prompt and keeps it for `keepAlive`. */
+  preload(model: string, keepAlive: string | number, signal?: AbortSignal): Promise<void>;
+}
+
+export function isModelControl(client: unknown): client is ModelControl {
+  return (
+    typeof client === 'object' &&
+    client !== null &&
+    'ps' in client &&
+    'unload' in client &&
+    'preload' in client
+  );
+}

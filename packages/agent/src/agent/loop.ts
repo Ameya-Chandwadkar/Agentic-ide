@@ -20,7 +20,8 @@ import {
 } from '../tools/executor.js';
 import { DEFAULT_TOOLS } from '../tools/index.js';
 import type { Tool } from '../tools/types.js';
-import { ChangeSet } from '../workspace/change-set.js';
+import { ChangeSet, unifiedDiff } from '../workspace/change-set.js';
+import { changedRanges, type LineRange } from '../tools/edit-diff.js';
 import type { Workspace } from '../workspace/workspace.js';
 import { buildSystemPrompt } from './prompt.js';
 import { detectVerifyCommands } from './verify.js';
@@ -54,6 +55,16 @@ export type AgentEvent =
       tokensAfter: number;
     }
   | { type: 'verify'; step: number; command: string; ok: boolean; output: string }
+  | {
+      type: 'diff_proposed';
+      step: number;
+      relPath: string;
+      diff: string;
+      isNewFile: boolean;
+      /** True when the change is waiting in the review list (ask-destructive mode). */
+      awaitingReview: boolean;
+      lineRanges: LineRange[];
+    }
   | { type: 'warning'; step: number; message: string }
   | { type: 'done'; step: number; final: string; verified: boolean | null }
   | { type: 'abort'; step: number; reason: AbortReason; message: string };
@@ -82,6 +93,8 @@ export interface AgentOptions {
   config?: Partial<ToolConfig>;
   tools?: readonly Tool[];
   changes?: ChangeSet;
+  /** Extra role-specific instructions appended to the system prompt (planner, reviewer). */
+  roleInstructions?: string;
   signal?: AbortSignal;
   onEvent?: (event: AgentEvent) => void;
 }
@@ -197,6 +210,7 @@ export async function runAgent(opts: AgentOptions): Promise<AgentRunResult> {
         formatInstructions: strategy.instructions(),
         verifyCommands,
         maxSteps,
+        ...(opts.roleInstructions ? { roleInstructions: opts.roleInstructions } : {}),
       }),
     },
     { role: 'user', content: `Task: ${opts.task}` },
@@ -359,6 +373,19 @@ export async function runAgent(opts: AgentOptions): Promise<AgentRunResult> {
     // OBSERVE
     emit({ type: 'state', state: 'OBSERVE', step });
     emit({ type: 'tool_result', step, execution });
+    if (execution.applied) {
+      const { before, after, relPath } = execution.applied;
+      emit({
+        type: 'diff_proposed',
+        step,
+        relPath,
+        diff: unifiedDiff(relPath, before, after),
+        isNewFile: before === null,
+        awaitingReview: mode === 'ask-destructive',
+        lineRanges:
+          before !== null && after !== null ? changedRanges(relPath, before, after).ranges : [],
+      });
+    }
     if (execution.applied) {
       verified = null;
       changed.add(execution.applied.relPath);

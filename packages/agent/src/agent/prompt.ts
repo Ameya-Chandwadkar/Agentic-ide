@@ -7,6 +7,8 @@ export interface PromptInput {
   formatInstructions: string;
   verifyCommands: readonly string[];
   maxSteps: number;
+  /** Appended after the rules; used for the planner and reviewer roles. */
+  roleInstructions?: string;
 }
 
 export function buildSystemPrompt(input: PromptInput): string {
@@ -52,6 +54,7 @@ export function buildSystemPrompt(input: PromptInput): string {
       },
     }),
     '',
+    ...(input.roleInstructions ? [input.roleInstructions, ''] : []),
     input.formatInstructions,
     '',
     'Project map (declarations per file):',
