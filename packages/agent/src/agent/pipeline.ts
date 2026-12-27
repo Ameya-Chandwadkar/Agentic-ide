@@ -13,6 +13,7 @@ import type { PolicyMode } from '../policy/policy.js';
 import { newSessionId, type SessionLog, MemorySessionLog } from '../session/session-log.js';
 import type { Approver } from '../tools/executor.js';
 import { DEFAULT_TOOLS } from '../tools/index.js';
+import type { Tool } from '../tools/types.js';
 import { ChangeSet, unifiedDiff } from '../workspace/change-set.js';
 import type { Workspace } from '../workspace/workspace.js';
 import { HandoffTracker, buildHandoff, parsePlan, readExcerpts, renderHandoff } from './handoff.js';
@@ -45,6 +46,8 @@ export interface PipelineOptions {
   strategy?: StrategyMode;
   /** Pauses between retries when the model server is unreachable (tests pass `[]`). */
   retryDelaysMs?: readonly number[];
+  /** Tools added to the defaults (e.g. semantic_search when an embedding index exists). */
+  extraTools?: readonly Tool[];
 }
 
 export interface PipelineResult extends AgentRunResult {
@@ -94,6 +97,7 @@ export async function runPipeline(opts: PipelineOptions): Promise<PipelineResult
     opts.onEvent?.(e);
   };
   const unsubscribe = opts.router.subscribe((event) => emit({ type: 'router', event }));
+  const extraTools = opts.extraTools ?? [];
   const changes = opts.changes ?? new ChangeSet();
   const tracker = new HandoffTracker();
   const handoffs: HandoffPacket[] = [];
@@ -159,7 +163,9 @@ export async function runPipeline(opts: PipelineOptions): Promise<PipelineResult
           task,
           maxSteps: extra.maxSteps,
           verifyCommands: extra.verify ?? opts.verifyCommands,
-          ...(extra.readOnly ? { tools: READ_ONLY_TOOLS } : {}),
+          tools: extra.readOnly
+            ? [...READ_ONLY_TOOLS, ...extraTools]
+            : [...DEFAULT_TOOLS, ...extraTools],
           ...(extra.roleInstructions ? { roleInstructions: extra.roleInstructions } : {}),
         });
         phases.push({ role, model: lease.model, steps: result.steps });

@@ -87,6 +87,8 @@ const ChatChunk = z.object({
 });
 
 /** Client for Ollama's native API (`/api/tags`, `/api/show`, `/api/chat` NDJSON streaming). */
+const EmbedResponse = z.object({ embeddings: z.array(z.array(z.number())) });
+
 export class OllamaClient implements LlmClient, ModelControl {
   readonly kind = 'ollama' as const;
   readonly baseUrl: string;
@@ -151,6 +153,25 @@ export class OllamaClient implements LlmClient, ModelControl {
       timeout: true,
     });
     await res.arrayBuffer();
+  }
+
+  async embed(model: string, inputs: readonly string[], signal?: AbortSignal): Promise<number[][]> {
+    if (inputs.length === 0) return [];
+    // No timeout: the first call may have to load the model. Callers abort.
+    const res = await httpRequest(this.ctx, '/api/embed', {
+      method: 'POST',
+      body: { model, input: inputs, truncate: true },
+      signal,
+      timeout: false,
+    });
+    const body = parseBody(EmbedResponse, await readJson(res, this.ctx, signal), '/api/embed');
+    if (body.embeddings.length !== inputs.length) {
+      throw new LlmError(
+        'protocol',
+        `Ollama returned ${body.embeddings.length} embeddings for ${inputs.length} inputs.`,
+      );
+    }
+    return body.embeddings;
   }
 
   async preload(model: string, keepAlive: string | number, signal?: AbortSignal): Promise<void> {

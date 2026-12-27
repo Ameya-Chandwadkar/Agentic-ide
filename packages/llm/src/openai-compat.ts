@@ -28,6 +28,10 @@ import {
 /** Default llama.cpp `llama-server` endpoint. LM Studio uses `http://localhost:1234`. */
 export const DEFAULT_OPENAI_COMPAT_BASE_URL = 'http://localhost:8080';
 
+const EmbeddingsResponse = z.object({
+  data: z.array(z.object({ embedding: z.array(z.number()), index: z.number().optional() })),
+});
+
 const ModelsResponse = z.object({ data: z.array(z.object({ id: z.string() })) });
 
 const StreamChunk = z.object({
@@ -99,6 +103,29 @@ export class OpenAICompatClient implements LlmClient {
     const res = await httpRequest(this.ctx, '/v1/models', { method: 'GET', signal, timeout: true });
     const body = parseBody(ModelsResponse, await readJson(res, this.ctx, signal), '/v1/models');
     return body.data.map((m) => ({ name: m.id }));
+  }
+
+  async embed(model: string, inputs: readonly string[], signal?: AbortSignal): Promise<number[][]> {
+    if (inputs.length === 0) return [];
+    const res = await httpRequest(this.ctx, '/v1/embeddings', {
+      method: 'POST',
+      body: { model, input: inputs },
+      signal,
+      timeout: false,
+    });
+    const body = parseBody(
+      EmbeddingsResponse,
+      await readJson(res, this.ctx, signal),
+      '/v1/embeddings',
+    );
+    const ordered = [...body.data].sort((a, b) => (a.index ?? 0) - (b.index ?? 0));
+    if (ordered.length !== inputs.length) {
+      throw new LlmError(
+        'protocol',
+        `The server returned ${ordered.length} embeddings for ${inputs.length} inputs.`,
+      );
+    }
+    return ordered.map((d) => d.embedding);
   }
 
   async show(model: string, signal?: AbortSignal): Promise<ModelDetails> {

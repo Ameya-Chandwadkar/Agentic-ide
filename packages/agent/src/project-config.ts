@@ -28,6 +28,8 @@ const fields = {
   usePlanner: z.boolean(),
   useReviewer: z.boolean(),
   insight: z.boolean(),
+  /** Embedding model for semantic search, e.g. `nomic-embed-text`. */
+  embeddingModel: z.string().trim().min(1),
   /** Default timeout of a terminal command, in seconds. */
   commandTimeoutSeconds: z.number().int().min(1).max(3600),
 } as const;
@@ -132,6 +134,7 @@ export function parseProjectConfig(text: string, file?: string): LoadedProjectCo
   if (valid.usePlanner !== undefined) settings.usePlanner = valid.usePlanner as boolean;
   if (valid.useReviewer !== undefined) settings.useReviewer = valid.useReviewer as boolean;
   if (valid.insight !== undefined) settings.insight = valid.insight as boolean;
+  if (valid.embeddingModel) settings.embeddingModel = valid.embeddingModel as string;
   out.settings = settings;
 
   if (valid.ignore) {

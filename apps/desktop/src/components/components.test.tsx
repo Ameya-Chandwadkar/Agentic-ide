@@ -7,6 +7,7 @@ import { AgentPanel } from './AgentPanel.js';
 import { ChangesPanel } from './ChangesPanel.js';
 import { ErrorBoundary } from './ErrorBoundary.js';
 import { DebugPanel } from './DebugPanel.js';
+import { SettingsDialog } from './SettingsDialog.js';
 import { InlineEditBar } from './InlineEditBar.js';
 import { InsightPanel } from './InsightPanel.js';
 
@@ -325,5 +326,38 @@ describe('InlineEditBar', () => {
     act(() => useApp.getState().openInlineEdit(target));
     fireEvent.keyDown(screen.getByLabelText('What should change?'), { key: 'Escape' });
     expect(useApp.getState().inlineEdit).toBeUndefined();
+  });
+});
+
+describe('SettingsDialog', () => {
+  it('applies a llama.cpp preset, lists only embedding models, and clears the embedding model', async () => {
+    const s = await connected();
+    useApp.setState({
+      models: {
+        installed: [{ name: 'qwen2.5-coder:7b' }, { name: 'nomic-embed-text:latest' }],
+        running: [],
+        budgetBytes: 1,
+      },
+    });
+    const onClose = vi.fn();
+    render(<SettingsDialog onClose={onClose} />);
+    const preset = screen.getByLabelText('Model server preset') as HTMLSelectElement;
+    expect(preset.value).toBe('ollama');
+    fireEvent.change(preset, { target: { value: 'llamacpp' } });
+    expect((screen.getByLabelText('Model server preset') as HTMLSelectElement).value).toBe(
+      'llamacpp',
+    );
+    const embed = screen.getByLabelText('Embedding model') as HTMLSelectElement;
+    expect([...embed.options].map((o) => o.value)).toEqual(['', 'nomic-embed-text:latest']);
+    fireEvent.change(embed, { target: { value: 'nomic-embed-text:latest' } });
+    fireEvent.click(screen.getByText('Apply'));
+    expect(s.sent.find((m) => m.type === 'set_settings')).toMatchObject({
+      settings: {
+        backend: 'openai',
+        endpoint: 'http://127.0.0.1:8080',
+        embeddingModel: 'nomic-embed-text:latest',
+      },
+    });
+    expect(onClose).toHaveBeenCalled();
   });
 });

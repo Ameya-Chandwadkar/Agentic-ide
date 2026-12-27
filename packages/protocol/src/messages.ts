@@ -24,6 +24,8 @@ export const Settings = z.object({
   budgetGb: z.number().min(0),
   usePlanner: z.boolean(),
   useReviewer: z.boolean(),
+  /** Embedding model for semantic search (e.g. `nomic-embed-text`). Empty / unset = off. */
+  embeddingModel: z.string().optional(),
 });
 export type Settings = z.infer<typeof Settings>;
 
@@ -379,7 +381,11 @@ export const ServerMessage = z.discriminatedUnion('type', [
     records: z.array(ChatRecord),
   }),
   z.object({ type: z.literal('log_entry'), entry: LogEntryWire }),
-  z.object({ type: z.literal('inline_edit_result'), requestId: z.string(), replacement: z.string() }),
+  z.object({
+    type: z.literal('inline_edit_result'),
+    requestId: z.string(),
+    replacement: z.string(),
+  }),
   z.object({
     type: z.literal('models'),
     requestId: z.string(),

@@ -406,7 +406,7 @@ export const useApp = create<AppState>((set, get) => {
       set((s) => ({ settings: { ...s.settings, ...patch } })); // optimistic; the server echoes the truth
       // JSON drops `undefined`, so "clear this setting" travels as an empty string.
       const wire: Partial<Settings> = { ...patch };
-      for (const key of ['model', 'endpoint'] as const)
+      for (const key of ['model', 'endpoint', 'embeddingModel'] as const)
         if (key in patch && patch[key] === undefined) wire[key] = '';
       conn?.send({ type: 'set_settings', settings: wire });
     },

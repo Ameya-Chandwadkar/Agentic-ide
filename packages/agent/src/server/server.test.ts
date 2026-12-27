@@ -614,3 +614,51 @@ describe('inline edit', () => {
     expect((await err).message).toMatch(/no code/);
   });
 });
+
+describe('semantic search', () => {
+  it('offers semantic_search once an embedding model is set, indexing in the background', async () => {
+    t = await createTempWorkspace({
+      'src/config.ts':
+        'export function parseConfigFile(text: string) {\n  // read settings from the config file\n  return JSON.parse(text);\n}\n',
+      'src/net.ts': 'export function openRemoteSocket() {\n  // connect to the remote server\n}\n',
+    });
+    await start({
+      'only:7b': [
+        finalReply('first'),
+        toolReply('semantic_search', { query: 'read settings from the config file' }),
+        finalReply('found it'),
+      ],
+    });
+    const c = await connect();
+    c.send({ type: 'set_settings', settings: { embeddingModel: 'embed-x' } });
+    c.send({ type: 'run_task', taskId: 's1', task: 'warm up', settings: { verifyCommands: [] } });
+    await c.waitFor('task_finished', (m) => m.taskId === 's1');
+    await c.waitFor('notice', (m) => /index is ready/.test(m.message));
+
+    c.send({
+      type: 'run_task',
+      taskId: 's2',
+      task: 'where is config parsed?',
+      settings: { verifyCommands: [] },
+    });
+    await c.waitFor('task_finished', (m) => m.taskId === 's2');
+    const result = c.received.flatMap((m) =>
+      m.type === 'event' && m.event.type === 'tool_result' && m.event.tool === 'semantic_search'
+        ? [m.event]
+        : [],
+    )[0];
+    expect(result?.ok).toBe(true);
+    expect(result?.output).toContain('src/config.ts:1-4');
+    expect(await readFile(t.file('.localpilot/index/meta.json'), 'utf8')).toContain('embed-x');
+  });
+
+  it('does not offer the tool, nor index anything, when no embedding model is set', async () => {
+    t = await createTempWorkspace({ 'a.ts': 'export const a = 1;\n' });
+    const { ollama } = await start({ 'only:7b': [finalReply('ok')] });
+    const c = await connect();
+    c.send({ type: 'run_task', taskId: 'n1', task: 'hi', settings: { verifyCommands: [] } });
+    await c.waitFor('task_finished');
+    expect(ollama.embedder.calls).toBe(0);
+    expect(JSON.stringify(ollama.requests[0]?.messages)).not.toContain('semantic_search');
+  });
+});

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
-import { type LlmClient, type ModelRouter, isLlmError } from '@localpilot/llm';
+import { type LlmClient, type ModelRouter, isEmbeddingClient, isLlmError } from '@localpilot/llm';
 import {
   type ChatRecord,
   type ChatSummary,
@@ -10,6 +10,10 @@ import {
   type ServerMessage,
   Settings,
 } from '@localpilot/protocol';
+import { resolveToolConfig } from '../config.js';
+import { VectorIndex } from '../retrieval/vector-index.js';
+import { createSemanticSearchTool } from '../tools/semantic-search.js';
+import type { Tool } from '../tools/types.js';
 import { type PipelineEvent, runPipeline } from '../agent/pipeline.js';
 import { runInlineEdit } from '../edit/inline-edit.js';
 import { Explainer } from '../insight/explainer.js';
@@ -345,6 +349,9 @@ export class AgentSession {
   }
 
   private inlineAbort: AbortController | undefined;
+  private index: VectorIndex | undefined;
+  private readonly indexAbort = new AbortController();
+  private indexWarned = '';
   private currentEmit: ((e: PipelineEvent) => void) | undefined;
 
   private async runTask(taskId: string, task: string, signal: AbortSignal): Promise<void> {
@@ -433,6 +440,7 @@ export class AgentSession {
         useReviewer: s.useReviewer,
         ...(verify.length > 0 ? { verifyCommands: verify } : {}),
         config: this.project.tools,
+        extraTools: await this.semanticTools(backend.client),
         signal,
         log,
         onEvent: emit,
@@ -453,6 +461,68 @@ export class AgentSession {
       this.sendChanges();
       await this.refreshChats();
     }
+  }
+
+  // --- semantic search -----------------------------------------------------------------------
+
+  /**
+   * The `semantic_search` tool, when an embedding model is configured. The index is built in the
+   * background (first run can take minutes) and the tool works on whatever is ready.
+   */
+  private async semanticTools(client: LlmClient): Promise<Tool[]> {
+    const model = this.settings.embeddingModel?.trim();
+    if (!model || !isEmbeddingClient(client)) {
+      this.index = undefined;
+      return [];
+    }
+    if (!this.index || this.index.model !== model) {
+      this.index = new VectorIndex({
+        workspace: this.opts.workspace,
+        config: resolveToolConfig(this.project.tools),
+        client,
+        model,
+        dir: path.join(this.opts.workspace.root, '.localpilot', 'index'),
+      });
+    }
+    const index = this.index;
+    if (index.lastError) {
+      this.warnOnce(`Semantic search is off: ${index.lastError}`);
+      return [];
+    }
+    if (!index.building) {
+      let announced = false;
+      void index
+        .sync(this.indexAbort.signal, (p) => {
+          if (!announced && p.total > 0) {
+            announced = true;
+            this.notice(
+              'info',
+              `Indexing ${p.total} file(s) for semantic search in the background…`,
+            );
+          }
+        })
+        .then(() => {
+          if (announced) this.notice('info', 'Semantic search index is ready.');
+        })
+        .catch((err: unknown) => {
+          if (this.indexAbort.signal.aborted) return;
+          const why = isLlmError(err)
+            ? err.message
+            : err instanceof Error
+              ? err.message
+              : String(err);
+          this.warnOnce(
+            `Semantic search is off: ${why} (is "${model}" pulled? try: ollama pull ${model})`,
+          );
+        });
+    }
+    return [createSemanticSearchTool(index)];
+  }
+
+  private warnOnce(message: string): void {
+    if (message === this.indexWarned) return;
+    this.indexWarned = message;
+    this.notice('warning', message);
   }
 
   // --- inline edit (Ctrl/Cmd+K) -------------------------------------------------------------------
@@ -752,6 +822,7 @@ export class AgentSession {
   /** Stops everything; called when the server shuts down. */
   dispose(): void {
     this.stop();
+    this.indexAbort.abort();
     this.backend?.explainer.stop();
   }
 }

@@ -454,15 +454,13 @@ describe('app store with a fake sidecar', () => {
   it('refuses to start an inline edit while a task runs', async () => {
     await connectStore();
     useApp.setState({ taskId: 'busy' });
-    useApp
-      .getState()
-      .openInlineEdit({
-        path: 'a',
-        range: { startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 1 },
-        selection: '',
-        before: '',
-        after: '',
-      });
+    useApp.getState().openInlineEdit({
+      path: 'a',
+      range: { startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 1 },
+      selection: '',
+      before: '',
+      after: '',
+    });
     expect(useApp.getState().inlineEdit).toBeUndefined();
     expect(useApp.getState().toasts.at(-1)?.level).toBe('warning');
   });

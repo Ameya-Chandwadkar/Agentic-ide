@@ -4,6 +4,27 @@ import { useApp } from '../state/store.js';
 import type { Settings } from '@localpilot/protocol';
 
 const NO_MODELS: readonly { name: string }[] = [];
+const EMBEDDING_NAME = /embed|bge-|minilm|(^|[-/])e5-/i;
+
+const PRESETS = [
+  { id: 'ollama', label: 'Ollama', backend: 'ollama', endpoint: undefined },
+  {
+    id: 'llamacpp',
+    label: 'llama.cpp server (llama-server)',
+    backend: 'openai',
+    endpoint: 'http://127.0.0.1:8080',
+  },
+  { id: 'lmstudio', label: 'LM Studio', backend: 'openai', endpoint: 'http://127.0.0.1:1234' },
+] as const;
+
+function presetOf(s: Pick<Settings, 'backend' | 'endpoint'>): string {
+  const base = s.endpoint?.replace(/\/+$/, '').replace(/\/v1$/, '');
+  return (
+    PRESETS.find(
+      (p) => p.backend === s.backend && (p.endpoint ?? undefined) === (base || undefined),
+    )?.id ?? 'custom'
+  );
+}
 
 export function SettingsDialog({ onClose }: { onClose: () => void }) {
   const current = useApp((s) => s.settings);
@@ -148,6 +169,38 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
             </label>
           </fieldset>
           <fieldset>
+            <legend>Semantic search</legend>
+            <label>
+              Embedding model (finds code by meaning; indexed in the background)
+              <select
+                aria-label="Embedding model"
+                value={draft.embeddingModel ?? ''}
+                onChange={(e) =>
+                  set('embeddingModel', e.target.value === '' ? undefined : e.target.value)
+                }
+              >
+                <option value="">Off</option>
+                {installed
+                  .filter((m) => EMBEDDING_NAME.test(m.name))
+                  .map((m) => (
+                    <option key={m.name} value={m.name}>
+                      {m.name}
+                    </option>
+                  ))}
+                {draft.embeddingModel &&
+                  !installed.some((m) => m.name === draft.embeddingModel) && (
+                    <option value={draft.embeddingModel}>
+                      {draft.embeddingModel} (not installed)
+                    </option>
+                  )}
+              </select>
+            </label>
+            <p className="small muted">
+              Needs an embedding model, e.g. <code>ollama pull nomic-embed-text</code> (about 270
+              MB).
+            </p>
+          </fieldset>
+          <fieldset>
             <legend>Insight</legend>
             <label className="check">
               <input
@@ -168,6 +221,25 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
           </fieldset>
           <fieldset>
             <legend>Model server</legend>
+            <label>
+              Preset
+              <select
+                aria-label="Model server preset"
+                value={presetOf(draft)}
+                onChange={(e) => {
+                  const p = PRESETS.find((x) => x.id === e.target.value);
+                  if (!p) return;
+                  setDraft((d) => ({ ...d, backend: p.backend, endpoint: p.endpoint }));
+                }}
+              >
+                {PRESETS.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.label}
+                  </option>
+                ))}
+                <option value="custom">Custom address…</option>
+              </select>
+            </label>
             <label>
               Type
               <select
@@ -191,7 +263,9 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
               />
             </label>
             <p className="small muted">
-              Only local addresses are used. LocalPilot never contacts any other host.
+              LocalPilot only talks to the address entered here (normally this computer). With
+              llama.cpp the server loads one model, set when you start it; the model picker above
+              then just names it.
             </p>
           </fieldset>
         </div>

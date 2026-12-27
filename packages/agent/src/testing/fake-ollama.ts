@@ -15,6 +15,8 @@ const GB = 1024 ** 3;
  * In-memory Ollama: tracks installed/loaded models (for the ModelRouter) and replays one script
  * per model for chat calls, recording every request with the model it was sent to.
  */
+import { HashEmbedder } from './hash-embedder.js';
+
 export class FakeOllama implements LlmClient, ModelControl {
   readonly kind = 'ollama' as const;
   readonly baseUrl = 'http://127.0.0.1:0';
@@ -23,6 +25,8 @@ export class FakeOllama implements LlmClient, ModelControl {
   readonly loaded = new Map<string, number>();
   /** Models whose preload fails (simulated out-of-memory). */
   readonly failLoad = new Set<string>();
+  /** Deterministic offline embeddings (word hashing). */
+  readonly embedder = new HashEmbedder();
   private readonly cursor = new Map<string, number>();
 
   constructor(
@@ -31,6 +35,10 @@ export class FakeOllama implements LlmClient, ModelControl {
     preloaded: readonly string[] = [],
   ) {
     for (const m of preloaded) this.loaded.set(m, sizesGb[m] ?? 0);
+  }
+
+  embed(model: string, inputs: readonly string[]): Promise<number[][]> {
+    return this.embedder.embed(model, inputs);
   }
 
   listModels(): Promise<ModelInfo[]> {

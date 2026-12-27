@@ -143,3 +143,13 @@ export function isModelControl(client: unknown): client is ModelControl {
     'preload' in client
   );
 }
+
+/** Servers that can turn text into vectors (Ollama `/api/embed`, OpenAI-style `/v1/embeddings`). */
+export interface EmbeddingClient {
+  /** One vector per input, in order. Throws {@link LlmError} on failure. */
+  embed(model: string, inputs: readonly string[], signal?: AbortSignal): Promise<number[][]>;
+}
+
+export function isEmbeddingClient(client: unknown): client is EmbeddingClient {
+  return typeof client === 'object' && client !== null && 'embed' in client;
+}
