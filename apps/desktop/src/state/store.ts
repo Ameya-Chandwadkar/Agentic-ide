@@ -51,6 +51,19 @@ export interface Toast {
   text: string;
 }
 
+export interface InlineEditState {
+  path: string;
+  /** Monaco range (1-based) of the code being rewritten. */
+  range: { startLineNumber: number; startColumn: number; endLineNumber: number; endColumn: number };
+  selection: string;
+  before: string;
+  after: string;
+  instruction: string;
+  phase: 'input' | 'loading' | 'review';
+  replacement?: string | undefined;
+  error?: string | undefined;
+}
+
 export interface DebugLine {
   at: number;
   dir: 'in' | 'out' | 'note';
@@ -86,6 +99,7 @@ export interface AppState {
   logs: LogEntryWire[];
   chats: ChatSummary[];
   currentChat: string | null;
+  inlineEdit?: InlineEditState | undefined;
 
   // actions
   openFolder(path?: string): Promise<void>;
@@ -117,6 +131,9 @@ export interface AppState {
   chatOpen(chatId: string): void;
   chatDelete(chatId: string): void;
   clearLogs(): void;
+  openInlineEdit(state: Omit<InlineEditState, 'instruction' | 'phase'>): void;
+  submitInlineEdit(): Promise<void>;
+  closeInlineEdit(): void;
   answerApproval(approvalId: string, approved: boolean): void;
   changesAction(
     action: 'accept' | 'reject' | 'accept_all' | 'reject_all' | 'undo',
@@ -618,6 +635,49 @@ export const useApp = create<AppState>((set, get) => {
     },
     clearLogs() {
       set({ logs: [] });
+    },
+    openInlineEdit(state) {
+      if (get().taskId) {
+        get().toast('warning', 'The agent is working. Wait for it or press Stop first.');
+        return;
+      }
+      set({ inlineEdit: { ...state, instruction: '', phase: 'input' } });
+    },
+    async submitInlineEdit() {
+      const cur = get().inlineEdit;
+      if (!cur || cur.phase === 'loading' || !cur.instruction.trim()) return;
+      set({ inlineEdit: { ...cur, phase: 'loading', error: undefined } });
+      const stillThis = () => get().inlineEdit?.phase === 'loading';
+      try {
+        const reply = await req({
+          type: 'inline_edit',
+          path: cur.path,
+          instruction: cur.instruction.trim(),
+          selection: cur.selection,
+          before: cur.before,
+          after: cur.after,
+        });
+        if (!stillThis() || reply.type !== 'inline_edit_result') return;
+        set((s) => ({
+          inlineEdit: s.inlineEdit && {
+            ...s.inlineEdit,
+            phase: 'review',
+            replacement: reply.replacement,
+          },
+        }));
+      } catch (err) {
+        if (!stillThis()) return; // cancelled meanwhile
+        set((s) => ({
+          inlineEdit: s.inlineEdit && {
+            ...s.inlineEdit,
+            phase: 'input',
+            error: err instanceof Error ? err.message : String(err),
+          },
+        }));
+      }
+    },
+    closeInlineEdit() {
+      set({ inlineEdit: undefined });
     },
     stopTask() {
       conn?.send({ type: 'stop' });

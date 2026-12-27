@@ -3,6 +3,8 @@ import { useEffect, useRef } from 'react';
 import '../lib/monaco-setup.js';
 import { monaco } from '../lib/monaco-setup.js';
 import { baseName, languageFor } from '../lib/language.js';
+import { InlineEditBar } from './InlineEditBar.js';
+import { MAX_SELECTION_CHARS, splitAroundSelection } from '../lib/inline-edit.js';
 import { isDirty } from '../state/tabs.js';
 import { useApp } from '../state/store.js';
 
@@ -77,6 +79,26 @@ export default function EditorArea() {
     }
   }, [nonce, tab?.reveal?.line, tab?.path]);
 
+  const acceptInlineEdit = () => {
+    const st = useApp.getState();
+    const edit = st.inlineEdit;
+    const editor = editorRef.current;
+    const model = editor?.getModel();
+    if (!edit || edit.replacement === undefined || !editor || !model) return;
+    if (model.getValueInRange(edit.range) !== edit.selection) {
+      st.toast('error', 'The code changed while the model was working. Select it again and retry.');
+      st.closeInlineEdit();
+      return;
+    }
+    editor.pushUndoStop();
+    editor.executeEdits('localpilot-inline', [
+      { range: edit.range, text: edit.replacement, forceMoveMarkers: true },
+    ]);
+    editor.pushUndoStop();
+    st.closeInlineEdit();
+    editor.focus();
+  };
+
   const onMount: OnMount = (editor, m) => {
     editorRef.current = editor;
     editor.addCommand(m.KeyMod.CtrlCmd | m.KeyCode.KeyS, () => {
@@ -96,6 +118,46 @@ export default function EditorArea() {
           line: sel?.startLineNumber ?? 1,
           ...(text ? { note: `Selected code:\n${text.slice(0, 2500)}` } : {}),
         });
+      },
+    });
+    editor.addAction({
+      id: 'localpilot.inlineEdit',
+      label: 'LocalPilot: Edit selection with AI',
+      keybindings: [m.KeyMod.CtrlCmd | m.KeyCode.KeyK],
+      contextMenuGroupId: 'navigation',
+      run: (ed) => {
+        const path = activeRef.current;
+        const model = ed.getModel();
+        const sel = ed.getSelection();
+        if (!path || !model || !sel) return;
+        // No selection: rewrite the current line.
+        const range = sel.isEmpty()
+          ? {
+              startLineNumber: sel.startLineNumber,
+              startColumn: 1,
+              endLineNumber: sel.startLineNumber,
+              endColumn: model.getLineMaxColumn(sel.startLineNumber),
+            }
+          : {
+              startLineNumber: sel.startLineNumber,
+              startColumn: sel.startColumn,
+              endLineNumber: sel.endLineNumber,
+              endColumn: sel.endColumn,
+            };
+        const start = model.getOffsetAt({
+          lineNumber: range.startLineNumber,
+          column: range.startColumn,
+        });
+        const end = model.getOffsetAt({ lineNumber: range.endLineNumber, column: range.endColumn });
+        if (end - start > MAX_SELECTION_CHARS) {
+          useApp
+            .getState()
+            .toast('warning', 'That selection is too large for an inline edit. Select less code.');
+          return;
+        }
+        useApp
+          .getState()
+          .openInlineEdit({ path, range, ...splitAroundSelection(model.getValue(), start, end) });
       },
     });
     const line = useApp.getState().tabs.find((t) => t.path === activeRef.current)?.reveal?.line;
@@ -120,6 +182,7 @@ export default function EditorArea() {
             </div>
           )}
           <div className="editor-host">
+            <InlineEditBar onAccept={acceptInlineEdit} />
             <Editor
               theme="localpilot-dark"
               path={`file:///${tab.path}`}

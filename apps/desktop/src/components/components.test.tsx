@@ -7,6 +7,7 @@ import { AgentPanel } from './AgentPanel.js';
 import { ChangesPanel } from './ChangesPanel.js';
 import { ErrorBoundary } from './ErrorBoundary.js';
 import { DebugPanel } from './DebugPanel.js';
+import { InlineEditBar } from './InlineEditBar.js';
 import { InsightPanel } from './InsightPanel.js';
 
 const settings = {
@@ -276,5 +277,53 @@ describe('DebugPanel', () => {
     expect(screen.getAllByText(/reprompt/).length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole('tab', { name: 'Traffic' }));
     expect(screen.getAllByText(/←/).length).toBeGreaterThan(0);
+  });
+});
+
+describe('InlineEditBar', () => {
+  const target = {
+    path: 'a.ts',
+    range: { startLineNumber: 2, startColumn: 1, endLineNumber: 3, endColumn: 5 },
+    selection: 'a\nb',
+    before: '',
+    after: '',
+  };
+
+  it('prompts, submits on Enter, and lets the user accept or discard the proposal', async () => {
+    const s = await connected();
+    let accepted = 0;
+    render(<InlineEditBar onAccept={() => accepted++} />);
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    act(() => useApp.getState().openInlineEdit(target));
+    const input = screen.getByLabelText('What should change?');
+    expect((input as HTMLInputElement).placeholder).toMatch(/2 selected lines/);
+    fireEvent.change(input, { target: { value: 'rename a to b' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    const req = s.sent.find((m) => m.type === 'inline_edit');
+    expect(req).toMatchObject({ instruction: 'rename a to b' });
+
+    act(() =>
+      s.receive({ type: 'inline_edit_result', requestId: req?.requestId, replacement: 'b\nb' }),
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.getByText('Proposed replacement')).toBeTruthy();
+    fireEvent.click(screen.getByText('Accept'));
+    expect(accepted).toBe(1);
+
+    fireEvent.click(screen.getByText('Discard'));
+    expect(useApp.getState().inlineEdit).toBeUndefined();
+  });
+
+  it('closes on Escape', () => {
+    render(<InlineEditBar onAccept={() => undefined} />);
+    act(() => useApp.getState().openInlineEdit(target));
+    fireEvent.keyDown(screen.getByLabelText('What should change?'), { key: 'Escape' });
+    expect(useApp.getState().inlineEdit).toBeUndefined();
   });
 });

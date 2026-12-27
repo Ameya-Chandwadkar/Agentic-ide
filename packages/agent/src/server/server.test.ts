@@ -575,3 +575,42 @@ describe('project config, saved chats and logs', () => {
     expect(logs.some((l) => l.kind === 'event')).toBe(false);
   });
 });
+
+describe('inline edit', () => {
+  it('returns cleaned replacement code for a selection, and does not touch the file', async () => {
+    t = await createTempWorkspace({ 'add.js': SRC });
+    await start({ 'only:7b': ['Sure:\n```js\n  return a + b;\n```'] });
+    const c = await connect();
+    const reply = await c.request(
+      {
+        type: 'inline_edit',
+        requestId: 'ie1',
+        path: 'add.js',
+        instruction: 'fix the operator',
+        selection: '  return a - b;\n',
+        before: 'export function add(a, b) {\n',
+        after: '}\n',
+      },
+      'inline_edit_result',
+    );
+    expect(reply.replacement).toBe('  return a + b;\n');
+    expect(await readFile(t.file('add.js'), 'utf8')).toBe(SRC);
+  });
+
+  it('reports an empty model reply as an error with the request id', async () => {
+    t = await createTempWorkspace({ 'add.js': SRC });
+    await start({ 'only:7b': ['```\n```'] });
+    const c = await connect();
+    const err = c.waitFor('error', (m) => m.requestId === 'ie2');
+    c.send({
+      type: 'inline_edit',
+      requestId: 'ie2',
+      path: 'add.js',
+      instruction: 'x',
+      selection: 'a',
+      before: '',
+      after: '',
+    });
+    expect((await err).message).toMatch(/no code/);
+  });
+});

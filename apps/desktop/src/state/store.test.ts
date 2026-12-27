@@ -382,4 +382,88 @@ describe('app store with a fake sidecar', () => {
     await vi.advanceTimersByTimeAsync(5100);
     expect(asked()).toBe(before + 2);
   });
+
+  it('runs an inline edit: request, review, and error / cancel handling', async () => {
+    const s = await connectStore();
+    const target = {
+      path: 'a.ts',
+      range: { startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 9 },
+      selection: 'let x = 1',
+      before: '',
+      after: '\n',
+    };
+    useApp.getState().openInlineEdit(target);
+    expect(useApp.getState().inlineEdit?.phase).toBe('input');
+
+    // empty instruction does nothing
+    await useApp.getState().submitInlineEdit();
+    expect(sentOf(s, 'inline_edit')).toHaveLength(0);
+
+    useApp.setState((st) => ({
+      inlineEdit: st.inlineEdit && { ...st.inlineEdit, instruction: ' make it const ' },
+    }));
+    const pending = useApp.getState().submitInlineEdit();
+    expect(useApp.getState().inlineEdit?.phase).toBe('loading');
+    await vi.advanceTimersByTimeAsync(0);
+    const sent = sentOf(s, 'inline_edit')[0];
+    expect(sent).toMatchObject({
+      path: 'a.ts',
+      instruction: 'make it const',
+      selection: 'let x = 1',
+    });
+    s.receive({
+      type: 'inline_edit_result',
+      requestId: sent?.requestId,
+      replacement: 'const x = 1',
+    });
+    await pending;
+    expect(useApp.getState().inlineEdit).toMatchObject({
+      phase: 'review',
+      replacement: 'const x = 1',
+    });
+
+    // a failure returns to the input with the message
+    useApp.setState((st) => ({
+      inlineEdit: st.inlineEdit && { ...st.inlineEdit, phase: 'input' },
+    }));
+    const failing = useApp.getState().submitInlineEdit();
+    await vi.advanceTimersByTimeAsync(0);
+    const second = sentOf(s, 'inline_edit')[1];
+    s.receive({
+      type: 'error',
+      requestId: second?.requestId,
+      code: 'inline_edit_failed',
+      message: 'The model returned no code.',
+    });
+    await failing;
+    expect(useApp.getState().inlineEdit).toMatchObject({
+      phase: 'input',
+      error: 'The model returned no code.',
+    });
+
+    // closing while loading ignores the late answer
+    const late = useApp.getState().submitInlineEdit();
+    await vi.advanceTimersByTimeAsync(0);
+    const third = sentOf(s, 'inline_edit')[2];
+    useApp.getState().closeInlineEdit();
+    s.receive({ type: 'inline_edit_result', requestId: third?.requestId, replacement: 'zzz' });
+    await late;
+    expect(useApp.getState().inlineEdit).toBeUndefined();
+  });
+
+  it('refuses to start an inline edit while a task runs', async () => {
+    await connectStore();
+    useApp.setState({ taskId: 'busy' });
+    useApp
+      .getState()
+      .openInlineEdit({
+        path: 'a',
+        range: { startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 1 },
+        selection: '',
+        before: '',
+        after: '',
+      });
+    expect(useApp.getState().inlineEdit).toBeUndefined();
+    expect(useApp.getState().toasts.at(-1)?.level).toBe('warning');
+  });
 });

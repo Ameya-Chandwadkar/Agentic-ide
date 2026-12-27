@@ -11,6 +11,7 @@ import {
   Settings,
 } from '@localpilot/protocol';
 import { type PipelineEvent, runPipeline } from '../agent/pipeline.js';
+import { runInlineEdit } from '../edit/inline-edit.js';
 import { Explainer } from '../insight/explainer.js';
 import { type LoadedProjectConfig, loadProjectConfig } from '../project-config.js';
 import {
@@ -242,6 +243,9 @@ export class AgentSession {
       case 'list_models':
         await this.listModels(msg.requestId);
         return;
+      case 'inline_edit':
+        await this.inlineEdit(msg);
+        return;
       case 'chat_list':
         await this.refreshChats(msg.requestId);
         return;
@@ -305,6 +309,7 @@ export class AgentSession {
 
   stop(): void {
     this.task?.controller.abort();
+    this.inlineAbort?.abort();
     for (const resolve of this.approvals.values()) resolve(false);
     this.approvals.clear();
   }
@@ -339,6 +344,7 @@ export class AgentSession {
     return this.backend;
   }
 
+  private inlineAbort: AbortController | undefined;
   private currentEmit: ((e: PipelineEvent) => void) | undefined;
 
   private async runTask(taskId: string, task: string, signal: AbortSignal): Promise<void> {
@@ -446,6 +452,49 @@ export class AgentSession {
       await log.flush();
       this.sendChanges();
       await this.refreshChats();
+    }
+  }
+
+  // --- inline edit (Ctrl/Cmd+K) -------------------------------------------------------------------
+
+  private async inlineEdit(msg: Extract<ClientMessage, { type: 'inline_edit' }>): Promise<void> {
+    const fail = (code: string, message: string) =>
+      this.send({ type: 'error', requestId: msg.requestId, code, message });
+    if (this.task || this.inlineAbort) {
+      return fail('busy', 'The agent is busy. Wait for it to finish or press Stop.');
+    }
+    const controller = new AbortController();
+    this.inlineAbort = controller;
+    const timer = setTimeout(() => controller.abort(), 120_000);
+    let lease: Awaited<ReturnType<ModelRouter['acquire']>> | undefined;
+    try {
+      const backend = await this.ensureBackend();
+      lease = await backend.router.acquire('coder', controller.signal);
+      const replacement = await runInlineEdit({
+        client: backend.client,
+        model: lease.model,
+        numCtx: lease.numCtx,
+        signal: controller.signal,
+        input: {
+          path: msg.path,
+          instruction: msg.instruction,
+          selection: msg.selection,
+          before: msg.before,
+          after: msg.after,
+        },
+      });
+      this.send({ type: 'inline_edit_result', requestId: msg.requestId, replacement });
+    } catch (err) {
+      if (controller.signal.aborted) fail('cancelled', 'The edit was cancelled or took too long.');
+      else
+        fail(
+          'inline_edit_failed',
+          err instanceof Error ? err.message : `Inline edit failed: ${String(err)}`,
+        );
+    } finally {
+      clearTimeout(timer);
+      lease?.release();
+      this.inlineAbort = undefined;
     }
   }
 

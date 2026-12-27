@@ -277,6 +277,16 @@ export const ClientMessage = z.discriminatedUnion('type', [
     line: z.number().int().optional(),
   }),
   z.object({ type: z.literal('list_models'), ...Rid }),
+  z.object({
+    type: z.literal('inline_edit'),
+    ...Rid,
+    path: z.string(),
+    instruction: z.string().min(1).max(4000),
+    /** The code to rewrite, and the text around it (taken from the editor, so unsaved edits count). */
+    selection: z.string().max(60_000),
+    before: z.string().max(20_000).default(''),
+    after: z.string().max(20_000).default(''),
+  }),
   z.object({ type: z.literal('chat_list'), ...Rid }),
   z.object({ type: z.literal('chat_open'), ...Rid, chatId: z.string().min(1) }),
   z.object({ type: z.literal('chat_new'), ...Rid }),
@@ -369,6 +379,7 @@ export const ServerMessage = z.discriminatedUnion('type', [
     records: z.array(ChatRecord),
   }),
   z.object({ type: z.literal('log_entry'), entry: LogEntryWire }),
+  z.object({ type: z.literal('inline_edit_result'), requestId: z.string(), replacement: z.string() }),
   z.object({
     type: z.literal('models'),
     requestId: z.string(),

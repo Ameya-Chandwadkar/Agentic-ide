@@ -1,4 +1,5 @@
 import { editDiffTool } from './edit-diff.js';
+import { findSymbolTool } from './find-symbol.js';
 import { grepSearchTool } from './grep-search.js';
 import { listDirTool } from './list-dir.js';
 import { readFileTool } from './read-file.js';
@@ -11,6 +12,7 @@ export const DEFAULT_TOOLS: readonly Tool[] = [
   readFileTool,
   listDirTool,
   grepSearchTool,
+  findSymbolTool,
   editDiffTool,
   writeFileTool,
   runTerminalCommandTool,
@@ -18,6 +20,7 @@ export const DEFAULT_TOOLS: readonly Tool[] = [
 
 export {
   editDiffTool,
+  findSymbolTool,
   grepSearchTool,
   listDirTool,
   readFileTool,

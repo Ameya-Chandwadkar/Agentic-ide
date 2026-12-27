@@ -28,7 +28,7 @@ export function buildSystemPrompt(input: PromptInput): string {
     '- Make the smallest change that solves the task. Prefer edit_diff over write_file for existing files.',
     '- edit_diff "search" must be copied exactly from read_file output, WITHOUT the "N | " line-number prefixes. Use a few unique lines, not a whole file.',
     '  If it reports several matches, include more surrounding lines. If it reports no match, read_file again and copy exactly.',
-    '- Do not repeat a tool call that already gave you the answer. Do not guess file names: use list_dir or grep_search.',
+    '- Do not repeat a tool call that already gave you the answer. Do not guess file names: use list_dir or grep_search. To find where something is defined, use find_symbol.',
     '- read_file returns at most 200 lines; pass start_line/end_line to read more.',
     `- Commands run with ${shell}. Do not install packages, use the network, or delete files unless asked.`,
     `- ${verify}`,
