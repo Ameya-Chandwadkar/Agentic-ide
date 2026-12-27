@@ -32,3 +32,6 @@ logs/
 .DS_Store
 Thumbs.db
 .claude/
+
+# packaged sidecar (node runtime, rg, bundled agent): rebuilt by `pnpm package`
+apps/desktop/src-tauri/resources/

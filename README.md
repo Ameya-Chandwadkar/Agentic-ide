@@ -5,8 +5,8 @@ llama.cpp server / LM Studio). No cloud APIs, no telemetry, no remote model depe
 
 > Status: the agent, the model router, the Insight explainer, the sidecar server and the IDE UI
 > are built and tested. The agent passes its own offline harness; the **real-model eval needs a 7B+
-> model and has not been run yet** (see `docs/eval.md`). Hardening and packaging are in progress.
-> Per-project settings are described in `docs/config.md`. Decisions and trade-offs are in `docs/decisions.md`; the hands-on test script is `docs/manual-test.md`.
+> model and has not been run yet** (see `docs/eval.md`). Phases 5-7 are done: IDE, hardening, find_symbol, inline edit, semantic search, llama.cpp presets, packaging scripts.
+> Per-project settings: `docs/config.md`. Other servers: `docs/llama-cpp.md`. Installer: `docs/packaging.md`. Decisions and trade-offs are in `docs/decisions.md`; the hands-on test script is `docs/manual-test.md`.
 
 ## Try it
 
@@ -65,6 +65,7 @@ pnpm format           # prettier --write
 pnpm tauri dev        # run the desktop app (Vite dev server on :1420 + Rust shell)
 pnpm tauri build      # produce a release bundle
 pnpm agent            # run the agent CLI (`run <task>` or `serve` for the IDE)
+pnpm package          # installer with a bundled Node runtime (see docs/packaging.md)
 pnpm eval             # run the agent against the fixture tasks with a real model
 pnpm llm:smoke        # exercise the LLM clients against any running local model server
 ```

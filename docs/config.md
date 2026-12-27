@@ -18,6 +18,7 @@ checked on its own, bad ones are skipped, and the IDE shows a warning for each.
   "usePlanner": true,
   "useReviewer": true,
   "insight": false,
+  "embeddingModel": "nomic-embed-text",
   "commandTimeoutSeconds": 120
 }
 ```
@@ -31,6 +32,7 @@ checked on its own, bad ones are skipped, and the IDE shows a warning for each.
 | `mode`                                 | `ask-always`, `ask-destructive` (default) or `auto`.                                            |
 | `numCtx`, `maxSteps`                   | Context window and the step limit of one task.                                                  |
 | `budgetGb`                             | Memory the loaded models may use together (0 = half of RAM).                                    |
+| `embeddingModel`                       | Turns on `semantic_search` with this embedding model (`ollama pull nomic-embed-text`).          |
 | `usePlanner`, `useReviewer`, `insight` | Turn the extra phases and the Insight explainer on or off.                                      |
 | `commandTimeoutSeconds`                | Default timeout of one terminal command.                                                        |
 

@@ -13,7 +13,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 const READY_PREFIX: &str = "LOCALPILOT_READY ";
 const MAX_RESTARTS_IN_WINDOW: usize = 5;
@@ -57,7 +57,7 @@ impl SidecarState {
 }
 
 /// Finds `packages/agent/dist/cli.js`: an explicit override, the bundled copy, or the repo checkout.
-fn find_agent_script() -> Result<PathBuf, String> {
+fn find_agent_script(app: &AppHandle) -> Result<PathBuf, String> {
     if let Ok(p) = std::env::var("LOCALPILOT_AGENT_JS") {
         let p = PathBuf::from(p);
         if p.is_file() {
@@ -66,6 +66,10 @@ fn find_agent_script() -> Result<PathBuf, String> {
         return Err(format!("LOCALPILOT_AGENT_JS points to a missing file: {}", p.display()));
     }
     let mut starts: Vec<PathBuf> = Vec::new();
+    // Where the installer put the bundled resources (differs per platform: exe dir, Contents/Resources, /usr/lib/...).
+    if let Ok(res) = app.path().resource_dir() {
+        starts.push(res.join("sidecar"));
+    }
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
             starts.push(dir.to_path_buf());
@@ -77,9 +81,12 @@ fn find_agent_script() -> Result<PathBuf, String> {
         starts.push(cwd);
     }
     for start in &starts {
-        let direct = start.join("cli.js");
-        if direct.is_file() {
-            return Ok(direct);
+        // A packaged install ships one bundled file next to its own Node runtime.
+        for name in ["cli.cjs", "cli.js"] {
+            let direct = start.join(name);
+            if direct.is_file() {
+                return Ok(direct);
+            }
         }
         for dir in start.ancestors() {
             let candidate = dir.join("packages").join("agent").join("dist").join("cli.js");
@@ -91,9 +98,25 @@ fn find_agent_script() -> Result<PathBuf, String> {
     Err("Cannot find the agent (packages/agent/dist/cli.js). Run `pnpm build` first, or set LOCALPILOT_AGENT_JS.".into())
 }
 
+/// The Node runtime and ripgrep that ship next to the bundled agent; plain `node` from PATH otherwise.
+fn bundled_tools(script: &Path) -> (String, Option<PathBuf>) {
+    let exe = if cfg!(windows) { ".exe" } else { "" };
+    let dir = script.parent();
+    let node = dir.map(|d| d.join(format!("node{exe}"))).filter(|p| p.is_file());
+    let rg = dir.map(|d| d.join(format!("rg{exe}"))).filter(|p| p.is_file());
+    (
+        node.map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| "node".into()),
+        rg,
+    )
+}
+
 fn spawn_node(script: &Path, workspace: &str) -> std::io::Result<Child> {
-    let node = std::env::var("LOCALPILOT_NODE").unwrap_or_else(|_| "node".into());
+    let (node, rg) = bundled_tools(script);
+    let node = std::env::var("LOCALPILOT_NODE").unwrap_or(node);
     let mut cmd = Command::new(node);
+    if let Some(rg) = rg {
+        cmd.env("LOCALPILOT_RG", rg);
+    }
     cmd.arg(script)
         .arg("serve")
         .arg("-w")
@@ -215,7 +238,7 @@ pub async fn open_workspace(
     if !Path::new(&path).is_dir() {
         return Err(format!("Not a folder: {path}"));
     }
-    let script = find_agent_script()?;
+    let script = find_agent_script(&app)?;
     let state = state.inner().clone();
     let generation = {
         let (lock, _) = &*state.inner;

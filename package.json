@@ -17,6 +17,8 @@
     "test": "pnpm -r test",
     "check": "pnpm build && pnpm typecheck && pnpm lint && pnpm format:check && pnpm test",
     "tauri": "pnpm --filter @localpilot/desktop tauri",
+    "package:sidecar": "pnpm build && node scripts/package/prepare-sidecar.mjs",
+    "package": "pnpm package:sidecar && pnpm --filter @localpilot/desktop tauri build --config src-tauri/tauri.bundle.conf.json",
     "agent": "pnpm --filter @localpilot/agent start",
     "eval": "pnpm --filter @localpilot/agent eval",
     "llm:smoke": "pnpm --filter @localpilot/llm smoke"
@@ -29,6 +31,7 @@
     "eslint-plugin-react-hooks": "^7.1.1",
     "globals": "^16.0.0",
     "prettier": "^3.10.2",
+    "rolldown": "1.4.0",
     "typescript": "~6.0.3",
     "typescript-eslint": "^8.75.0",
     "vitest": "^4.1.12"

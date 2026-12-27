@@ -248,3 +248,25 @@ Choices not dictated by the master prompt, with the reason for each. Newest last
     A failed request shows a **Try again** button. A model that was unloaded in the meantime is simply
     reloaded by Ollama on the next request.
 65. Decision 33 is superseded: verification now runs after **every** edit, not only before finishing.
+
+## Phase 7
+
+66. **find_symbol** reuses the repo map's regex declarations (now with line numbers, plus class
+    methods) instead of adding a parser: no native dependency, works offline on any text, good enough
+    for "where is X defined". It ranks exact, case-insensitive, prefix, then substring matches.
+67. **Inline edit (Ctrl/Cmd+K)** is a single, tool-free model call on the coder model with 30 lines of
+    context before and 15 after. The reply is cleaned (fences, thinking blocks) and shown for
+    Accept/Discard; Accept edits the Monaco buffer (so Ctrl+Z works) and never writes to disk. It
+    overrides Monaco's Ctrl+K chord prefix on purpose; comment toggling stays on Ctrl+/.
+68. **Semantic search is opt-in** (`embeddingModel`). The index is plain files in `.localpilot/index/`
+    (Float32 vectors + JSON, saved atomically), brute-force cosine search, at most 2 hits per file.
+    Brute force is instant up to the 20,000-chunk cap and avoids a vector-database dependency. It
+    indexes in the background and the tool works on partial results, so the first task is never blocked.
+69. **Embeddings stay off the router**: the 270 MB embedding model is not counted in the model memory
+    budget or swap plan; it is only used when explicitly enabled.
+70. **llama.cpp / LM Studio** need no new client (the OpenAI-compatible one already existed); Phase 7
+    added presets, embeddings for that client and `docs/llama-cpp.md` with its limits.
+71. **Packaging**: bundle the agent with rolldown into one `.cjs`, ship the build machine's Node binary
+    and ripgrep beside it, and add them through a separate Tauri config. SEA was rejected (see
+    `docs/packaging.md`). `@vscode/ripgrep` is loaded lazily and `LOCALPILOT_RG` overrides it. The
+    installer itself was not built on the development laptop.

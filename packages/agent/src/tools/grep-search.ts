@@ -1,4 +1,4 @@
-import { rgPath as bundledRgPath } from '@vscode/ripgrep';
+import { createRequire } from 'node:module';
 import { z } from 'zod';
 import { runProcess } from '../process/run-process.js';
 import { DEFAULT_IGNORES } from '../workspace/ignore.js';
@@ -32,8 +32,25 @@ const RgMatchEvent = z.object({
   }),
 });
 
+let installedRg: string | undefined;
+
+/**
+ * Which ripgrep to run: the config override, `LOCALPILOT_RG` (set by the packaged app, which ships
+ * its own), the copy installed with the `@vscode/ripgrep` package, else `rg` from PATH. The package
+ * is loaded lazily so a bundled agent does not need it.
+ */
 export function resolveRgPath(override?: string): string {
-  return override ?? bundledRgPath;
+  if (override) return override;
+  const fromEnv = process.env['LOCALPILOT_RG'];
+  if (fromEnv) return fromEnv;
+  installedRg ??= (() => {
+    try {
+      return (createRequire(import.meta.url)('@vscode/ripgrep') as { rgPath: string }).rgPath;
+    } catch {
+      return 'rg';
+    }
+  })();
+  return installedRg;
 }
 
 export const grepSearchTool = defineTool({

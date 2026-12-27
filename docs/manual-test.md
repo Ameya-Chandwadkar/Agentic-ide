@@ -80,6 +80,17 @@ Tick each line. Anything that does not behave as written is a bug.
       `add.js:2` link jumps to that line in the editor.
 - [ ] Right-click code in the editor → **LocalPilot: Explain this code** adds an on-demand note.
 
+### Inline edit and search
+
+- [ ] Select two lines in `add.js`, press `Ctrl+K`, type `rename a to x`. A proposal appears under the
+      prompt; **Accept** changes the editor text (Ctrl+Z undoes it) and nothing is written until you save.
+- [ ] With no selection, `Ctrl+K` rewrites the current line. `Esc` closes the prompt; **Cancel** while it is
+      working stops the request.
+- [ ] Ask the agent `where is add defined?`; it should call `find_symbol` and answer with `add.js:1`.
+- [ ] Settings → Semantic search → pick `nomic-embed-text` (after `ollama pull nomic-embed-text`).
+      Run a task: a notice says the index is building, then ready. Ask `which code reads settings from a file?`
+      and check the tool card for `semantic_search`. Turning it off again stops all embedding calls.
+
 ### Models
 
 - [ ] Settings → pick different models for the planner, coder and reviewer (needs two installed
